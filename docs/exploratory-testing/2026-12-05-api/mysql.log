@@ -1,0 +1,20 @@
+[mysql] 2026/12/05 01:31:06 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:07 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:07 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:08 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:08 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:09 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:09 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:10 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:10 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:11 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:11 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:12 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:12 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:13 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:13 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:31:14 packets.go:58 unexpected EOF
+MySQL 8 ready
+DSN=myrest:myrest@tcp(127.0.0.1:64674)/?parseTime=true&multiStatements=true
+RootDSN=root:myrest@tcp(127.0.0.1:64674)/?parseTime=true&multiStatements=true
+Press Ctrl+C to stop.
