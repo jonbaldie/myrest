@@ -1,0 +1,282 @@
+=== -I http://127.0.0.1:3100/items?select=id
+HTTP/1.1 200 OK
+Content-Range: 0-1/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:32 GMT
+
+
+=== http://127.0.0.1:3100/items?select=nonexistent
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:32 GMT
+Content-Length: 89
+
+{"code":"PGRST204","message":"column not found: nonexistent","details":null,"hint":null}
+
+=== http://127.0.0.1:3100/items?select=id&bogusop=eq.1
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 85
+
+{"code":"PGRST204","message":"column not found: bogusop","details":null,"hint":null}
+
+=== http://127.0.0.1:3100/items?select=id&name=is.foo
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 125
+
+{"code":"PGRST100","message":"is operator value must be null, not_null, true, false, or unknown","details":null,"hint":null}
+
+=== http://127.0.0.1:3100/nonexistent_table?select=id
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 139
+
+{"code":"PGRST205","message":"Could not find the table 'myrest_fixture.nonexistent_table' in the schema cache","details":null,"hint":null}
+
+######## J2 WRITE ########
+=== -X POST -H Content-Type: application/json -H Prefer: return=representation -d {"name":"et-j2-item"} http://127.0.0.1:3100/items
+HTTP/1.1 201 Created
+Content-Type: application/json
+Location: /items?id=eq.3
+Preference-Applied: return=representation
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 45
+
+[{"id":3,"name":"et-j2-item","name_len":10}]
+
+=== http://127.0.0.1:3100/items?select=id,name&name=eq.et-j2-item
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 31
+
+[{"id":3,"name":"et-j2-item"}]
+
+=== -X PATCH -H Content-Type: application/json -H Prefer: return=representation -d {"name":"et-j2-renamed"} http://127.0.0.1:3100/items?name=eq.et-j2-item
+HTTP/1.1 200 OK
+Content-Type: application/json
+Preference-Applied: return=representation
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 48
+
+[{"id":3,"name":"et-j2-renamed","name_len":13}]
+
+=== -X DELETE -H Prefer: return=representation http://127.0.0.1:3100/items?name=eq.et-j2-renamed
+HTTP/1.1 200 OK
+Content-Type: application/json
+Preference-Applied: return=representation
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 48
+
+[{"id":3,"name":"et-j2-renamed","name_len":13}]
+
+=== http://127.0.0.1:3100/items?select=id,name&name=eq.et-j2-renamed
+HTTP/1.1 200 OK
+Content-Range: */*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 3
+
+[]
+
+=== -X PUT -H Content-Type: application/json -H Prefer: return=representation,resolution=merge-duplicates -d {"id":9901,"name":"et-upsert"} http://127.0.0.1:3100/items
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 122
+
+{"code":"PGRST105","message":"PUT filters must name all and only primary key columns with eq","details":null,"hint":null}
+
+=== -X PUT -H Content-Type: application/json -H Prefer: return=representation,resolution=merge-duplicates -d {"id":9901,"name":"et-upsert-2"} http://127.0.0.1:3100/items
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 122
+
+{"code":"PGRST105","message":"PUT filters must name all and only primary key columns with eq","details":null,"hint":null}
+
+=== -X DELETE http://127.0.0.1:3100/items?id=eq.9901
+HTTP/1.1 204 No Content
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+
+
+=== -X POST -H Content-Type: application/json -H Prefer: return=representation -d [{"name":"et-bulk1"},{"name":"et-bulk2"}] http://127.0.0.1:3100/items
+HTTP/1.1 201 Created
+Content-Type: application/json
+Preference-Applied: return=representation
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 82
+
+[{"id":4,"name":"et-bulk1","name_len":8},{"id":5,"name":"et-bulk2","name_len":8}]
+
+=== -X POST -H Content-Type: application/json -d {"id":1,"name":"dup"} http://127.0.0.1:3100/items?on_conflict=id
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 110
+
+{"code":"MYREST001","message":"PostgREST on_conflict is not available with MySQL","details":null,"hint":null}
+
+=== http://127.0.0.1:3100/items?select=id&name=like.et-bulk*
+HTTP/1.1 200 OK
+Content-Range: 0-1/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 20
+
+[{"id":4},{"id":5}]
+
+=== -X DELETE http://127.0.0.1:3100/items?name=like.et-bulk*
+HTTP/1.1 204 No Content
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+
+
+=== -X POST -H Content-Type: application/json -d {"name":"x","evil":"y"} http://127.0.0.1:3100/items
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 82
+
+{"code":"PGRST204","message":"column not found: evil","details":null,"hint":null}
+
+=== -X POST -H Content-Type: application/json -d not-json http://127.0.0.1:3100/items
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 89
+
+{"code":"PGRST102","message":"Could not parse the JSON body","details":null,"hint":null}
+
+=== -X POST -H Content-Type: application/json -d {"name":"x"} http://127.0.0.1:3100/items_view
+HTTP/1.1 201 Created
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 0
+
+
+=== http://127.0.0.1:3100/items_view?select=*&order=id.asc&limit=3
+HTTP/1.1 200 OK
+Content-Range: 0-2/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 69
+
+[{"id":1,"name":"alpha"},{"id":2,"name":"beta"},{"id":6,"name":"x"}]
+
+######## J3 RPC/AUTH ########
+=== http://127.0.0.1:3100/rpc/item_count
+HTTP/1.1 200 OK
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 2
+
+3
+
+=== -X POST -H Content-Type: application/json -d {} http://127.0.0.1:3100/rpc/item_count
+HTTP/1.1 200 OK
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 2
+
+3
+
+=== http://127.0.0.1:3100/rpc/add_them?a=1&b=2
+HTTP/1.1 200 OK
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 2
+
+3
+
+=== -X POST -H Content-Type: application/json -d {"a":3,"b":4} http://127.0.0.1:3100/rpc/add_them
+HTTP/1.1 200 OK
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 2
+
+7
+
+=== http://127.0.0.1:3100/rpc/list_items?select=id,name
+HTTP/1.1 200 OK
+Content-Range: 0-2/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 69
+
+[{"id":1,"name":"alpha"},{"id":2,"name":"beta"},{"id":6,"name":"x"}]
+
+=== http://127.0.0.1:3100/rpc/list_one_item
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 26
+
+[{"id":1,"name":"alpha"}]
+
+=== http://127.0.0.1:3100/rpc/nonexistent_routine
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 142
+
+{"code":"PGRST202","message":"Could not find the function myrest_fixture.nonexistent_routine in the schema cache","details":null,"hint":null}
+
+=== -X POST -H Content-Type: application/json -d {"bogus":1} http://127.0.0.1:3100/rpc/add_them
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 131
+
+{"code":"PGRST202","message":"Could not find the function myrest_fixture.add_them in the schema cache","details":null,"hint":null}
+
+=== http://127.0.0.1:3100/openapi.json
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 134
+
+{"code":"PGRST205","message":"Could not find the table 'myrest_fixture.openapi.json' in the schema cache","details":null,"hint":null}
+
+=== -X OPTIONS -i http://127.0.0.1:3100/items
+HTTP/1.1 200 OK
+Allow: OPTIONS,GET,HEAD,POST,PUT,PATCH,DELETE
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 0
+
+
+=== http://127.0.0.1:3100/
+HTTP/1.1 200 OK
+Content-Type: application/openapi+json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Transfer-Encoding: chunked
+
+{"basePath":"/","host":"127.0.0.1:3100","info":{"description":"This is a dynamic API generated by myrest","title":"myrest API","version":"1.0"},"paths":{"/":{"get":{"produces":["application/openapi+json","application/json"],"responses":{"200":{"description":"OK"}},"summary":"OpenAPI description (this document)","tags":["Introspection"]}},"/addresses":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/colors":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/deliveries":{"get":{"responses":{"200":{"description":"OK"}}}},"/employees":{"get":{"responses":{"200":{"description":"OK"}}}},"/item_tags":{"get":{"responses":{"200":{"description":"OK"}}}},"/items":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/items_stats":{"get":{"responses":{"200":{"description":"OK"}}}},"/items_view":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/loose_notes":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/measurements":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/null_records":{"get":{"responses":{"200":{"description":"OK"}}}},"/orders":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/pre_request_log":{"delete":{"responses":{"204":{"description":"No Content"}}},"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/profiles":{"get":{"responses":{"200":{"description":"OK"}}},"patch":{"responses":{"204":{"description":"No Content"}}},"post":{"responses":{"201":{"description":"Created"}}},"put":{"responses":{"201":{"description":"Created"}}}},"/quoted_values":{"get":{"responses":{"200":{"description":"OK"}}}},"/rpc/add_them":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/before_request":{"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/before_request_fail":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/bump_label":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/echo_json":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/echo_json_func":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/echo_name":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/item_count":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/list_items":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/list_missing_items":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/list_null_records":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/list_one_item":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/mark_and_list":{"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/ping":{"get":{"responses":{"200":{"description":"OK"}}},"post":{"responses":{"201":{"description":"Created"}}}},"/rpc/write_marker":{"post":{"responses":{"201":{"description":"Created"}}}},"/stock_lines":{"get":{"responses":{"200":{"description":"OK"}}}},"/stock_moves":{"get":{"responses":{"200":{"description":"OK"}}}},"/tags":{"get":{"responses":{"200":{"description":"OK"}}}}},"schemes":["http"],"swagger":"2.0"}
+
+=== -H Authorization: Bearer garbage.token.here http://127.0.0.1:3100/items?select=id&limit=1
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 83
+
+{"code":"PGRST300","message":"Server lacks JWT secret","details":null,"hint":null}
+
+=== -H Authorization: Bearer  http://127.0.0.1:3100/items?select=id&limit=1
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:33:33 GMT
+Content-Length: 83
+
+{"code":"PGRST300","message":"Server lacks JWT secret","details":null,"hint":null}
+

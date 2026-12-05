@@ -1,0 +1,3 @@
+2026/12/05 01:31:18 myrest listening on http://127.0.0.1:3100 (databases=myrest_fixture)
+2026/12/05 01:33:33 myrest: insert myrest_fixture.items as myrest_anon: column not found: evil
+2026/12/05 01:33:33 myrest: rpc myrest_fixture.add_them as myrest_anon: missing required argument "a" for myrest_fixture.add_them

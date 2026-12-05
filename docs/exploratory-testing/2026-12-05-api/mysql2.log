@@ -1,0 +1,32 @@
+[mysql] 2026/12/05 01:35:06 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:07 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:07 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:08 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:08 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:09 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:09 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:10 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:10 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:11 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:11 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:12 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:12 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:13 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:13 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:14 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:14 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:15 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:16 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:16 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:17 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:17 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:18 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:18 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:19 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:19 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:20 packets.go:58 unexpected EOF
+[mysql] 2026/12/05 01:35:20 packets.go:58 unexpected EOF
+MySQL 8 ready
+DSN=myrest:myrest@tcp(127.0.0.1:65202)/?parseTime=true&multiStatements=true
+RootDSN=root:myrest@tcp(127.0.0.1:65202)/?parseTime=true&multiStatements=true
+Press Ctrl+C to stop.

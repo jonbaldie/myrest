@@ -1,0 +1,137 @@
+## PUT upsert with ?id=eq (fresh ids, known starting state: no id 9901)
+=== -X PUT -H Content-Type: application/json -H Prefer: return=representation,resolution=merge-duplicates -d {"id":9901,"name":"et-put"} http://127.0.0.1:3100/items?id=eq.9901
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 126
+
+{"code":"MYREST001","message":"Prefer return=representation cannot return affected rows honestly","details":null,"hint":null}
+
+=== -X PUT -H Content-Type: application/json -H Prefer: resolution=merge-duplicates -d {"id":9902,"name":"et-put"} http://127.0.0.1:3100/items?id=eq.9902
+HTTP/1.1 201 Created
+Preference-Applied: resolution=merge-duplicates
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 0
+
+
+=== -X PUT -H Content-Type: application/json -H Prefer: resolution=merge-duplicates -d {"id":9902,"name":"et-put-2"} http://127.0.0.1:3100/items?id=eq.9902
+HTTP/1.1 204 No Content
+Preference-Applied: resolution=merge-duplicates
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+
+
+=== http://127.0.0.1:3100/items?select=id,name&id=in.(9901,9902)
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 32
+
+[{"id":9902,"name":"et-put-2"}]
+
+=== -X DELETE http://127.0.0.1:3100/items?id=in.(9901,9902)
+HTTP/1.1 204 No Content
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+
+
+## tx=rollback under default db-tx-end=commit
+=== -X POST -H Content-Type: application/json -H Prefer: tx=rollback,return=representation -d {"name":"et-rb"} http://127.0.0.1:3100/items
+HTTP/1.1 201 Created
+Content-Type: application/json
+Location: /items?id=eq.9905
+Preference-Applied: return=representation
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 42
+
+[{"id":9905,"name":"et-rb","name_len":5}]
+
+=== http://127.0.0.1:3100/items?select=id,name&name=eq.et-rb
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 29
+
+[{"id":9905,"name":"et-rb"}]
+
+=== -X DELETE http://127.0.0.1:3100/items?name=eq.et-rb
+HTTP/1.1 204 No Content
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+
+
+## JWT batch (port 3101)
+=== -H Authorization: Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogIm15cmVzdF9hbm9uIiwgImV4cCI6IDE3OTY0MzgxMzB9.A_Q2wpy6duZwGuCsaJwJ9s6OZ9xbG5TFAipvUMrFKc4 http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 11
+
+[{"id":1}]
+
+=== -H Authorization: Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogIm5vX3N1Y2hfcm9sZSIsICJleHAiOiAxNzk2NDM4MTMwfQ.qtYr03sOrdw4O5lZXzBwZtYB-fHnJt8UvPA-Ys7H_ac http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 127
+
+{"code":"PGRST205","message":"Could not find the table 'myrest_fixture.items' in the schema cache","details":null,"hint":null}
+
+=== -H Authorization: Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogIm15cmVzdF9hbm9uIiwgImV4cCI6IDE3OTY0MzQ1MjB9.9nLQilNySDcgL4uKVUpi3vRgrDGJOgnGoVc2GwPuOp8 http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 11
+
+[{"id":1}]
+
+=== -H Authorization: Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogIm15cmVzdF9hbm9uIiwgImV4cCI6IDE3OTY0MzQ0MTB9.4dDwWcPgE47WIog3uayIKyNZieTfVC2V91XBoIGY5VA http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Www-Authenticate: Bearer error="invalid_token", error_description="JWT expired"
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 71
+
+{"code":"PGRST303","message":"JWT expired","details":null,"hint":null}
+
+=== -H Authorization: Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogIm15cmVzdF9hbm9uIiwgImV4cCI6IDE3OTY0MzgxMzB9.GAsisDrQOLbLjm9AH55V-K8rH2ttBd-dsgSfZ1ojk38 http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Www-Authenticate: Bearer error="invalid_token", error_description="JWT cryptographic operation failed"
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 94
+
+{"code":"PGRST301","message":"JWT cryptographic operation failed","details":null,"hint":null}
+
+=== http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 200 OK
+Content-Range: 0-0/*
+Content-Type: application/json
+Range-Unit: items
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 11
+
+[{"id":1}]
+
+=== -H Authorization: Bearer  http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Www-Authenticate: Bearer error="invalid_token", error_description="Empty JWT is sent in Authorization header"
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 101
+
+{"code":"PGRST301","message":"Empty JWT is sent in Authorization header","details":null,"hint":null}
+
+=== -H Authorization: Basic abc http://127.0.0.1:3101/items?select=id&limit=1
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Date: Sat, 05 Dec 2026 01:35:41 GMT
+Content-Length: 102
+
+{"code":"MYREST001","message":"Only Bearer JWT credentials are supported","details":null,"hint":null}
+
