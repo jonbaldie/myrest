@@ -1,0 +1,17 @@
+github.com/jonbaldie/myrest/cmd/myrest
+github.com/jonbaldie/myrest/internal/config
+github.com/jonbaldie/myrest/internal/httpapi
+github.com/jonbaldie/myrest/internal/httpapi/httperror
+github.com/jonbaldie/myrest/internal/jwt
+github.com/jonbaldie/myrest/internal/mysqldb
+github.com/jonbaldie/myrest/internal/mysqlname
+github.com/jonbaldie/myrest/internal/mysqltest
+github.com/jonbaldie/myrest/internal/prefer
+github.com/jonbaldie/myrest/internal/readquery
+github.com/jonbaldie/myrest/internal/representation
+github.com/jonbaldie/myrest/internal/rows
+github.com/jonbaldie/myrest/internal/rpcexec
+github.com/jonbaldie/myrest/internal/schemacache
+github.com/jonbaldie/myrest/internal/verification
+github.com/jonbaldie/myrest/internal/writeexec
+github.com/jonbaldie/myrest/test/acceptance

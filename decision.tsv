@@ -1,0 +1,8 @@
+ts	id	hypothesis	change	before	after	delta	tests	verdict	note	evidence
+2026-12-19T17:02:22+00:00	1	Remove unused C++ build dependencies	Install make gcc libc6-dev	895790743 B	840844727 B	-54946016 B	17/17	kept	Size saving only. No speed claim.	one.txt,lean.size
+2026-12-19T17:02:38+00:00	2	Reuse Go compiler output	Store raw dependency cache	840844727 B	938770955 B	+97926228 B	size gate failed	reverted	Exceeds baseline bytes before timing	warm.size
+2026-12-19T17:03:55+00:00	3	Reuse Go compiler output within size limit	Compress the dependency cache	7.945 s build	1.345 s build	-6.600 s build	17/17	kept	Pilot build only. Overall time rose under host contention. Require paired validation.	one.txt,three.txt,packed.size
+2026-12-19T17:05:07+00:00	4	Avoid repeated MySQL initialization	Restore a clean database without server identity	10.124 s startup	3.911 s startup	-6.213 s startup	17/17 and two fresh identities	kept	Pilot startup. Check both identities after reordering.	three.txt,four.txt,identity.txt
+2026-12-19T17:05:33+00:00	5	Reduce synchronous disk writes in disposable DB	Batch MySQL log flushes	20.520 s tests	11.901 s tests	-8.619 s tests	17/17	kept	Pilot test phase. Host crash can lose recent fixture writes. Keep binary logging.	four.txt,five.txt
+2026-12-19T17:07:02+00:00	6	Keep database layer across module edits	Order layers by inputs	1 MySQL initialization	0 initializations	-1 per go.sum change	17/17	kept	Edited go.sum in throwaway context and restored it.	six.txt,cache-check.txt
+2026-12-19T17:08:30+00:00	7	Reduce installed tool sizes	Strip symbols from messgo and mutago	869026571 B	861724113 B	-7302458 B	17/17	kept	Application builds keep full symbols.	ordered.size,final.size,paired.txt

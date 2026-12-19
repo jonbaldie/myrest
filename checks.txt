@@ -1,0 +1,98 @@
+myrest  |  Development image benchmark
+e14c955921c563578aabab07cf8447c65323cdcd  base
+5c62d76d7d183af0b412879cf25d4130602e5f44  final
+
+Fresh sandbox time fell from 30.503 s to 15.955 s (47.7% less).
+Image size fell from 895,790,743 to 861,724,113 bytes (3.8% less).
+Median seconds, five alternating runs per image
+Image        Startup     Build     Tests     Total     Total range
+base           6.181     9.797    14.470    30.503     29.910 to 32.198
+final          3.344     0.705    11.450    15.955     14.902 to 19.585
+
+A fresh offline container ran make build and make test in sequence.
+Docker run through removal, with no host mounts or Docker socket.
+Only the files from the repository went into the build context.
+Image build and download time are excluded. Total includes cleanup.
+Stage medians need not add up to the median total.
+Docker image inspect reports local image bytes, not network transfer size.
+The host was shared. Interleaved runs limit the effect of load changes.
+Linux arm64, eight virtual CPUs, 3.89 GiB, Go 1.26.12, MySQL 8.0.46.
+All runs required an executable and the same 17 test packages. Cached
+results, missing packages and failed commands count as errors.
+
+tag run startup_s build_s test_s total_s packages errors
+base 1 6.242 10.159 15.309 32.198 17 0
+final 1 7.479 1.023 10.922 19.585 17 0
+base 2 6.441 9.601 13.848 30.073 17 0
+final 2 3.344 1.104 11.45 16.123 17 0
+base 3 5.516 9.797 14.47 29.91 17 0
+final 3 3.057 0.64 11.652 15.472 17 0
+base 4 5.826 10.423 14.119 30.503 17 0
+final 4 3.424 0.668 11.641 15.955 17 0
+base 5 6.181 9.622 14.533 30.54 17 0
+final 5 3.161 0.705 10.881 14.902 17 0
+base median/min/max 30.503 29.91 32.198
+final median/min/max 15.955 14.902 19.585
+
+Separate diagnostic run, original image
+First Go build 9.837 s elapsed, 18.881 s user CPU. Rebuild 0.080 s.
+First MySQL initialization and startup 6.410 s. Tests 11.712 s.
+Go dependency compilation and database setup now run in reusable image layers.
+A cold image build does extra work. The experiment measures reuse.
+
+Cache invalidation probe
+flush with go.sum edit
+MySQL initialization DONE 8.5s
+ordered with go.sum edit
+MySQL initialization CACHED
+
+Pilot runs from decision.tsv, one per variant. Host load varied.
+Use the alternating runs above for the performance comparison.
+control.txt  base 1 6.358 7.494 20.538 34.602 17 0
+one.txt  lean 1 6.069 7.945 24.531 38.683 17 0
+three.txt  packed 1 10.124 1.345 32.403 44.088 17 0
+four.txt  seed 1 3.911 0.837 20.52 25.526 17 0
+five.txt  flush 1 3.288 1.242 11.901 16.606 17 0
+six.txt  ordered 1 2.666 0.909 12.328 16.102 17 0
+base.size  895790743 bytes
+lean.size  840844727 bytes
+warm.size  938770955 bytes
+packed.size  863629075 bytes
+seed.size  869066107 bytes
+flush.size  869066229 bytes
+ordered.size  869026571 bytes
+final.size  861724113 bytes
+
+MySQL seed has no PEM files, server ID file or binary logs.
+Two distinct server UUIDs, TLS keys and RSA keys. Repeat startup preserves the database and UUID. Loopback only.
+
+Build context matches the Git archive.
+sha256:963da6d9470e61afa3f1b1d43181b5d3b75a249e9196b86c4dafd08a50628bee linux/arm64 895790743 bytes
+sha256:9fd8e03eee194c282fa7c6c075b4e67c1ab5fa760de87fef21c9940a8b8fb464 linux/arm64 861724113 bytes
+
+Additional checks
+MySQL seed has no PEM files, server ID file or binary logs.
+Two distinct server UUIDs, TLS keys and RSA keys. Repeat startup preserves the database and UUID. Loopback only.
+go version go1.26.12 linux/arm64
+/usr/local/bin/messgo
+8.0.46-0ubuntu0.24.04.6	127.0.0.1	1	2	0
+ok  	github.com/jonbaldie/myrest/internal/mysqlname	1.005s
+The mutation score is 100.00% (58 killed, 0 escaped, 0 errored, 0 not covered, 0 skipped, 58 total)
+The covered-code mutation score is 100.00%
+base messgo exit=2
+      44 base.issues
+final messgo exit=2
+      44 final.issues
+Same messgo findings on both images.
+
+Separate diagnostic, second run on the same database
+base
+ok  	github.com/jonbaldie/myrest/test/acceptance	4.825s
+Second run
+--- FAIL: TestColumnSelectGrantIsAResource (0.06s)
+    column_grant_test.go:56: status = 403, want 400
+final
+ok  	github.com/jonbaldie/myrest/test/acceptance	1.725s
+Second run
+--- FAIL: TestColumnSelectGrantIsAResource (0.04s)
+    column_grant_test.go:56: status = 403, want 400
