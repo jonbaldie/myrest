@@ -33,11 +33,10 @@ messgo:
 # cmd/myrest is glue over these packages; its tests run it as a process, so
 # mutation coverage of the command comes from the packages it calls.
 mutago:
-	mutago --coverage --min-covered-msi 80 --quiet --no-diffs \
+	GOMAXPROCS=1 mutago --workers=1 --coverage --min-covered-msi 80 --quiet --no-diffs \
 		./internal/config ./internal/httpapi ./internal/httpapi/httperror ./internal/jwt ./internal/mysqldb ./internal/mysqlname \
 		./internal/prefer ./internal/readquery ./internal/representation ./internal/rows ./internal/schemacache \
 		./internal/verification ./internal/writeexec
 
-# Start MySQL 8.0+ in Docker and load fixture SQL. Ctrl+C stops the container.
 mysql-fixtures:
 	go run ./cmd/mysqlharness ./testdata/fixtures/schema.sql
