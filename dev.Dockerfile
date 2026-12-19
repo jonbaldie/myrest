@@ -16,6 +16,9 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 WORKDIR /workspace
 COPY go.mod go.sum ./
 RUN go mod download
+RUN --mount=type=tmpfs,target=/root/.cache/go-build \
+    go build net/http testing github.com/go-sql-driver/mysql github.com/golang-jwt/jwt/v5 \
+    && tar -C /root -czf /usr/local/share/go-build.tar.gz .cache/go-build
 
 RUN useradd --system --user-group mysql \
     && install -d -m 750 -o mysql -g mysql /var/lib/mysql /var/lib/mysql-files /run/mysqld
@@ -28,6 +31,10 @@ ENV MYREST_MYSQL_HARNESS_PORT=3306 GOFLAGS=-p=1
 COPY --chmod=755 <<'SH' /usr/local/bin/myrest-dev
 #!/bin/sh
 set -eu
+if [ -f /usr/local/share/go-build.tar.gz ]; then
+    tar -C /root -mxzf /usr/local/share/go-build.tar.gz
+    rm /usr/local/share/go-build.tar.gz
+fi
 log=/run/mysqld/mysql.log
 trap 'if [ "$?" -ne 0 ] && [ -f "$log" ]; then tail "$log" >&2; fi' EXIT
 if [ ! -d /var/lib/mysql/mysql ]; then
