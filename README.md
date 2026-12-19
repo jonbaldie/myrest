@@ -30,7 +30,7 @@ replacement for PostgREST.
 
 - Go 1.26.5 or later
 - MySQL 8.0 or later
-- Docker for the development database and acceptance tests
+- Docker for the [development image](#development) or for tests without a local MySQL server
 
 ## Install
 
@@ -236,12 +236,43 @@ Start with these documents:
 
 ## Development
 
-Install the quality tools when you need the full local checks:
+### Run the tests with Docker
+
+From the repository root, run `make dev-test`. You need Make, Docker, and
+internet access for the image build. The container builds the service and
+runs the full Go test suite with external networking disabled.
+
+To work in a shell, run these commands from the repository root.
 
 ```bash
-go install github.com/quality-gates/messgo/cmd/messgo@latest
-go install github.com/quality-gates/mutago/v2/cmd/mutago@latest
+docker build -f dev.Dockerfile -t myrest-dev .
+docker run --rm -it myrest-dev
 ```
+
+The image contains the source, Go, MySQL 8, and both quality tools.
+MySQL listens on `127.0.0.1:3306` inside the container. The tests share
+this server, so run one test command at a time. For the [quick start](#quick-start),
+run `make mysql-fixtures &` and wait for `MySQL 8 ready`. Use port `3306`.
+Run the service in the background so you can use curl in the same shell.
+Docker discards all changes when the container exits.
+
+### Run the tests on the host
+
+Use a dedicated test server. The fixture resets databases and changes grants.
+By default, the tests start a disposable `mysql:8.0` Docker container.
+If Docker fails, the tests try `127.0.0.1:3306`.
+
+To select a local MySQL 8 test server, set `MYREST_MYSQL_HARNESS_PORT`
+to its port. Set the password for `root` and `'myrest'@'%'` to `myrest`.
+
+To run the quality checks on the host, install the tools.
+
+```bash
+go install github.com/quality-gates/messgo/cmd/messgo@v0.5.16
+CGO_ENABLED=0 go install github.com/quality-gates/mutago/v2/cmd/mutago@v2.10.46
+```
+
+### Development commands
 
 | Command | Purpose |
 | --- | --- |
@@ -252,9 +283,6 @@ go install github.com/quality-gates/mutago/v2/cmd/mutago@latest
 | `make messgo` | Run design and code-size checks |
 | `make mutago` | Run mutation tests with the required score |
 | `make verification-docs` | Rebuild the verification matrix |
-
-The acceptance tests use a disposable `mysql:8.0` Docker container. Set
-`MYREST_MYSQL_HARNESS_PORT` to use an existing local MySQL test server instead.
 
 Architecture decisions are in [docs/adr](docs/adr). Domain terms are in
 [GLOSSARY.md](GLOSSARY.md).
