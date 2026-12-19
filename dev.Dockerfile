@@ -20,8 +20,12 @@ RUN --mount=type=tmpfs,target=/root/.cache/go-build \
     go build net/http testing github.com/go-sql-driver/mysql github.com/golang-jwt/jwt/v5 \
     && tar -C /root -czf /usr/local/share/go-build.tar.gz .cache/go-build
 
-RUN useradd --system --user-group mysql \
-    && install -d -m 750 -o mysql -g mysql /var/lib/mysql /var/lib/mysql-files /run/mysqld
+RUN --mount=type=tmpfs,target=/var/lib/mysql \
+    useradd --system --user-group mysql \
+    && install -d -m 750 -o mysql -g mysql /var/lib/mysql /var/lib/mysql-files /run/mysqld \
+    && mysqld --user=mysql --initialize-insecure --skip-log-bin \
+    && rm -f /var/lib/mysql/auto.cnf /var/lib/mysql/*.pem \
+    && tar -C /var/lib/mysql --sparse -czf /usr/local/share/mysql.tar.gz .
 COPY <<'SQL' /etc/myrest-init.sql
 ALTER USER 'root'@'localhost' IDENTIFIED BY 'myrest';
 CREATE USER IF NOT EXISTS 'myrest'@'%' IDENTIFIED BY 'myrest';
@@ -38,7 +42,9 @@ fi
 log=/run/mysqld/mysql.log
 trap 'if [ "$?" -ne 0 ] && [ -f "$log" ]; then tail "$log" >&2; fi' EXIT
 if [ ! -d /var/lib/mysql/mysql ]; then
-    mysqld --user=mysql --initialize-insecure --log-error="$log"
+    mkdir -p /var/lib/mysql.new
+    tar -C /var/lib/mysql.new -xzf /usr/local/share/mysql.tar.gz
+    mv -T /var/lib/mysql.new /var/lib/mysql
 fi
 if ! mysqladmin --silent ping; then
     mysqld --user=mysql --daemonize --bind-address=127.0.0.1 --mysqlx=OFF \
