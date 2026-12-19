@@ -9,8 +9,14 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     mysql-server-core-8.0 mysql-client-core-8.0 make gcc libc6-dev git curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+RUN --mount=type=tmpfs,target=/var/lib/mysql \
+    useradd --system --user-group mysql \
+    && install -d -m 750 -o mysql -g mysql /var/lib/mysql /var/lib/mysql-files /run/mysqld \
+    && mysqld --user=mysql --initialize-insecure --skip-log-bin \
+    && rm -f /var/lib/mysql/auto.cnf /var/lib/mysql/*.pem \
+    && tar -C /var/lib/mysql --sparse -czf /usr/local/share/mysql.tar.gz .
+
 COPY --from=tools /usr/local/go /usr/local/go
-COPY --from=tools /go/bin/ /usr/local/bin/
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 WORKDIR /workspace
@@ -20,12 +26,7 @@ RUN --mount=type=tmpfs,target=/root/.cache/go-build \
     go build net/http testing github.com/go-sql-driver/mysql github.com/golang-jwt/jwt/v5 \
     && tar -C /root -czf /usr/local/share/go-build.tar.gz .cache/go-build
 
-RUN --mount=type=tmpfs,target=/var/lib/mysql \
-    useradd --system --user-group mysql \
-    && install -d -m 750 -o mysql -g mysql /var/lib/mysql /var/lib/mysql-files /run/mysqld \
-    && mysqld --user=mysql --initialize-insecure --skip-log-bin \
-    && rm -f /var/lib/mysql/auto.cnf /var/lib/mysql/*.pem \
-    && tar -C /var/lib/mysql --sparse -czf /usr/local/share/mysql.tar.gz .
+COPY --from=tools /go/bin/ /usr/local/bin/
 COPY <<'SQL' /etc/myrest-init.sql
 ALTER USER 'root'@'localhost' IDENTIFIED BY 'myrest';
 CREATE USER IF NOT EXISTS 'myrest'@'%' IDENTIFIED BY 'myrest';
