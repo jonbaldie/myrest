@@ -6,7 +6,7 @@ RUN CGO_ENABLED=0 go install github.com/quality-gates/mutago/v2/cmd/mutago@v2.10
 
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    mysql-server-core-8.0 mysql-client-core-8.0 build-essential git curl ca-certificates \
+    mysql-server-core-8.0 mysql-client-core-8.0 make gcc libc6-dev git curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=tools /usr/local/go /usr/local/go
