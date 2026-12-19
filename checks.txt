@@ -1,0 +1,48 @@
+Original image (7104caa)
+--- FAIL: TestHarnessStartsMySQL8AndLoadsFixtureSQL (60.48s)
+    harness_test.go:16: start MySQL harness: docker run mysql: exit status 125: docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?.
+
+Container from git archive (a5cace2)
+Image=myrest-dev Network=none Privileged=false Mounts=[]
+go version go1.26.12 linux/arm64
+No host Docker socket
+No Git checkout metadata
+/usr/local/bin/messgo
+/usr/local/bin/mutago
+8.0.46-0ubuntu0.24.04.6	127.0.0.1
+
+make dev-test
+docker build -f dev.Dockerfile -t myrest-dev .
+docker run --rm --network none myrest-dev make build test
+go build -o bin/myrest ./cmd/myrest
+go test -p 1 ./...
+ok  	github.com/jonbaldie/myrest/cmd/myrest	2.252s
+ok  	github.com/jonbaldie/myrest/internal/config	0.003s
+ok  	github.com/jonbaldie/myrest/internal/httpapi	0.091s
+ok  	github.com/jonbaldie/myrest/internal/httpapi/httperror	0.001s
+ok  	github.com/jonbaldie/myrest/internal/jwt	0.004s
+ok  	github.com/jonbaldie/myrest/internal/mysqldb	0.003s
+ok  	github.com/jonbaldie/myrest/internal/mysqlname	0.001s
+ok  	github.com/jonbaldie/myrest/internal/mysqltest	1.787s
+ok  	github.com/jonbaldie/myrest/internal/prefer	0.005s
+ok  	github.com/jonbaldie/myrest/internal/readquery	0.005s
+ok  	github.com/jonbaldie/myrest/internal/representation	0.001s
+ok  	github.com/jonbaldie/myrest/internal/rows	0.003s
+ok  	github.com/jonbaldie/myrest/internal/rpcexec	0.007s
+ok  	github.com/jonbaldie/myrest/internal/schemacache	0.006s
+ok  	github.com/jonbaldie/myrest/internal/verification	0.016s
+ok  	github.com/jonbaldie/myrest/internal/writeexec	0.002s
+ok  	github.com/jonbaldie/myrest/test/acceptance	3.752s
+make dev-test passed
+
+Fixture and HTTP check
+MySQL 8 ready
+[{"id":1,"name":"alpha"}]
+go vet passed
+verification matrix unchanged
+
+Mutation check on internal/mysqlname
+The mutation score is 100.00% (58 killed, 0 escaped, 0 errored, 0 not covered, 0 skipped, 58 total)
+
+make messgo
+44 findings on both commits. Sorted findings match.
