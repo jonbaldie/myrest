@@ -28,13 +28,18 @@ ENV MYREST_MYSQL_HARNESS_PORT=3306 GOFLAGS=-p=1
 COPY --chmod=755 <<'SH' /usr/local/bin/myrest-dev
 #!/bin/sh
 set -eu
+log=/run/mysqld/mysql.log
+trap 'if [ "$?" -ne 0 ] && [ -f "$log" ]; then tail "$log" >&2; fi' EXIT
 if [ ! -d /var/lib/mysql/mysql ]; then
-    mysqld --user=mysql --initialize-insecure
+    mysqld --user=mysql --initialize-insecure --log-error="$log"
 fi
 if ! mysqladmin --silent ping; then
     mysqld --user=mysql --daemonize --bind-address=127.0.0.1 --mysqlx=OFF \
-        --init-file=/etc/myrest-init.sql
+        --init-file=/etc/myrest-init.sql --log-error="$log"
 fi
+for account in root myrest; do
+    MYSQL_PWD=myrest mysql -h 127.0.0.1 -u "$account" -e 'SELECT 1' >/dev/null
+done
 exec "$@"
 SH
 
