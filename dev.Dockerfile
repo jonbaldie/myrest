@@ -48,6 +48,7 @@ if [ ! -d /var/lib/mysql/mysql ]; then
 fi
 if ! mysqladmin --silent ping; then
     mysqld --user=mysql --daemonize --bind-address=127.0.0.1 --mysqlx=OFF \
+        --innodb-flush-log-at-trx-commit=2 --sync-binlog=0 \
         --init-file=/etc/myrest-init.sql --log-error="$log"
 fi
 for account in root myrest; do
