@@ -1,10 +1,14 @@
-.PHONY: test scenarios messgo mutago mysql-fixtures build verification-docs
+.PHONY: test dev-test scenarios messgo mutago mysql-fixtures build verification-docs
 
 # Run the Go test suite (HTTP seam + MySQL fixture harness).
 # -p 1 keeps packages from sharing one local mysqld at the same time when
 # Docker is unavailable and the harness falls back to port 3306.
 test:
 	go test -p 1 ./...
+
+dev-test:
+	docker build -f dev.Dockerfile -t myrest-dev .
+	docker run --rm --network none myrest-dev make build test
 
 # Run every normative scenario package: process seam, HTTP API, acceptance,
 # and Verification roll-up checks. See docs/verification.md.
