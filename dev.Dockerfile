@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
 FROM golang:1.26-bookworm AS tools
-RUN go install github.com/quality-gates/messgo/cmd/messgo@v0.5.16
-RUN CGO_ENABLED=0 go install github.com/quality-gates/mutago/v2/cmd/mutago@v2.10.46
+RUN go install -ldflags="-s -w" github.com/quality-gates/messgo/cmd/messgo@v0.5.16
+RUN CGO_ENABLED=0 go install -ldflags="-s -w" github.com/quality-gates/mutago/v2/cmd/mutago@v2.10.46
 
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
