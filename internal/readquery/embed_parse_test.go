@@ -2,6 +2,7 @@ package readquery_test
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -399,5 +400,88 @@ func TestParseSelectScannerEdgeCases(t *testing.T) {
 		if len(q.Embeds) != 0 || len(q.Columns) != 1 || q.Columns[0].Name != raw {
 			t.Fatalf("select=%q got cols=%#v embeds=%#v", raw, q.Columns, q.Embeds)
 		}
+	}
+}
+
+func TestDottedEmbedParamResolutionScalesLinearly(t *testing.T) {
+	// Issue #294: E embeds with target at tail + F distinct dotted keys must
+	// resolve in O(E+F), not O(E*F).
+	const n = 8000
+	var sel strings.Builder
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sel.WriteByte(',')
+		}
+		sel.WriteString("a(id)")
+	}
+	sel.WriteString(",z(id)")
+	values := url.Values{"select": {sel.String()}}
+	for i := 0; i < n; i++ {
+		values[fmt.Sprintf("z.k%04d", i)] = []string{"eq.1"}
+	}
+	start := time.Now()
+	query, err := readquery.Parse(values, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("Parse E=F=%d dotted embed params took %v, want <= 250ms (O(E*F) scan)", n, elapsed)
+	}
+	if got := len(query.Embeds[n].Filters); got != n {
+		t.Fatalf("target embed filters = %d, want %d", got, n)
+	}
+}
+
+func TestIndexedEmbedResolutionPrecedence(t *testing.T) {
+	t.Parallel()
+
+	// Alias on earlier embed takes precedence over later resource with same name.
+	q, err := readquery.Parse(url.Values{
+		"select": {"b:a(id),b(id)"},
+		"b.id":   {"eq.1"},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(q.Embeds[0].Filters) != 1 || len(q.Embeds[1].Filters) != 0 {
+		t.Fatalf("first-match alias precedence broken: e0=%d e1=%d", len(q.Embeds[0].Filters), len(q.Embeds[1].Filters))
+	}
+
+	// Resource name on earlier embed takes precedence over later alias with same name.
+	q, err = readquery.Parse(url.Values{
+		"select": {"x:a(id),a:b(id)"},
+		"a.id":   {"eq.1"},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(q.Embeds[0].Filters) != 1 || len(q.Embeds[1].Filters) != 0 {
+		t.Fatalf("resource-before-alias precedence broken: e0=%d e1=%d", len(q.Embeds[0].Filters), len(q.Embeds[1].Filters))
+	}
+
+	// Direct child of an earlier parent beats a deeper descendant of that parent.
+	q, err = readquery.Parse(url.Values{
+		"select": {"a(b(x(id)),x(id))"},
+		"x.id":   {"eq.1"},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(q.Embeds[0].Embeds[0].Embeds[0].Filters) != 0 || len(q.Embeds[0].Embeds[1].Filters) != 1 {
+		t.Fatalf("direct child precedence broken: deep=%d direct=%d",
+			len(q.Embeds[0].Embeds[0].Embeds[0].Filters), len(q.Embeds[0].Embeds[1].Filters))
+	}
+
+	// Earlier branch descendant beats later sibling branch child (depth-first order).
+	q, err = readquery.Parse(url.Values{
+		"select": {"a(b(x(id))),c(x(id))"},
+		"x.id":   {"eq.1"},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(q.Embeds[0].Embeds[0].Embeds[0].Filters) != 1 || len(q.Embeds[1].Embeds[0].Filters) != 0 {
+		t.Fatalf("cross-branch DFS precedence broken: a.b.x=%d c.x=%d",
+			len(q.Embeds[0].Embeds[0].Embeds[0].Filters), len(q.Embeds[1].Embeds[0].Filters))
 	}
 }

@@ -77,12 +77,16 @@ func Parse(values url.Values, count CountMode) (Query, error) {
 }
 
 func parseColumnFilters(values url.Values, query *Query) error {
+	var index *embedIndex
 	for _, key := range sortedKeys(values) {
 		if reservedQueryKeys[key] {
 			continue
 		}
 		if strings.Contains(key, ".") {
-			if err := attachEmbedParam(query, key, values[key]); err != nil {
+			if index == nil {
+				index = buildEmbedIndex(query.Embeds)
+			}
+			if err := attachEmbedParam(index, key, values[key]); err != nil {
 				return err
 			}
 			continue
@@ -102,8 +106,8 @@ func parseColumnFilters(values url.Values, query *Query) error {
 // and orders.offset=... to the matching embed (by alias or resource name).
 // A chained key such as orders.items.id=eq.1 walks into the nested embed
 // items of orders before it applies the parameter.
-func attachEmbedParam(query *Query, key string, values []string) error {
-	embed, rest, err := resolveEmbedParam(query.Embeds, key)
+func attachEmbedParam(index *embedIndex, key string, values []string) error {
+	embed, rest, err := resolveEmbedParam(index, key)
 	if err != nil {
 		return err
 	}
@@ -121,12 +125,12 @@ func attachEmbedParam(query *Query, key string, values []string) error {
 
 // resolveEmbedParam walks the embed keys at the front of key and returns the
 // embed they name with the rest of key (a column or a directive).
-func resolveEmbedParam(embeds []Embed, key string) (*Embed, string, error) {
+func resolveEmbedParam(index *embedIndex, key string) (*Embed, string, error) {
 	head, rest, found := strings.Cut(key, ".")
 	if !found || rest == "" {
 		return nil, "", ParseFailure{Message: "embed parameter '" + key + "' is incomplete"}
 	}
-	embed := findTopEmbed(embeds, head)
+	embed := index.top[head]
 	for embed != nil && !isEmbedDirective(rest) {
 		next, tail, chained := strings.Cut(rest, ".")
 		if !chained {
@@ -136,7 +140,7 @@ func resolveEmbedParam(embeds []Embed, key string) (*Embed, string, error) {
 			return nil, "", ParseFailure{Message: "embed parameter '" + key + "' is incomplete"}
 		}
 		head, rest = next, tail
-		embed = childEmbed(embed.Embeds, head)
+		embed = index.children[embed][head]
 	}
 	if embed == nil {
 		return nil, "", ParseFailure{Message: "no embed named '" + head + "' for parameter '" + key + "'"}
@@ -195,30 +199,45 @@ func attachEmbedFilters(embed *Embed, column string, values []string) error {
 	return nil
 }
 
-// findTopEmbed finds name among the top-level embeds first. When no
-// top-level embed matches, it falls back to the first nested match in
-// depth-first order, so the short form items.id=eq.1 still reaches a nested
-// items embed.
-func findTopEmbed(embeds []Embed, name string) *Embed {
-	if embed := childEmbed(embeds, name); embed != nil {
-		return embed
-	}
-	for i := range embeds {
-		if nested := findTopEmbed(embeds[i].Embeds, name); nested != nil {
-			return nested
-		}
-	}
-	return nil
+// embedIndex holds O(1) lookups for dotted embed parameters while keeping
+// first-match order and top-level-before-nested fallback.
+type embedIndex struct {
+	top      map[string]*Embed
+	children map[*Embed]map[string]*Embed
 }
 
-// childEmbed finds name among embeds only, not their nested embeds.
-func childEmbed(embeds []Embed, name string) *Embed {
-	for i := range embeds {
-		if embeds[i].Key() == name || embeds[i].Resource == name {
-			return &embeds[i]
-		}
+func buildEmbedIndex(embeds []Embed) *embedIndex {
+	index := &embedIndex{
+		top:      make(map[string]*Embed),
+		children: make(map[*Embed]map[string]*Embed),
 	}
-	return nil
+	indexEmbedTree(embeds, index.top, index.children)
+	return index
+}
+
+func indexEmbedTree(embeds []Embed, top map[string]*Embed, children map[*Embed]map[string]*Embed) {
+	for i := range embeds {
+		recordEmbedName(top, embeds[i].Key(), &embeds[i])
+		recordEmbedName(top, embeds[i].Resource, &embeds[i])
+	}
+	for i := range embeds {
+		if len(embeds[i].Embeds) == 0 {
+			continue
+		}
+		direct := make(map[string]*Embed, len(embeds[i].Embeds))
+		for j := range embeds[i].Embeds {
+			recordEmbedName(direct, embeds[i].Embeds[j].Key(), &embeds[i].Embeds[j])
+			recordEmbedName(direct, embeds[i].Embeds[j].Resource, &embeds[i].Embeds[j])
+		}
+		children[&embeds[i]] = direct
+		indexEmbedTree(embeds[i].Embeds, top, children)
+	}
+}
+
+func recordEmbedName(byName map[string]*Embed, name string, embed *Embed) {
+	if _, exists := byName[name]; !exists {
+		byName[name] = embed
+	}
 }
 
 func parseLogicalGroups(values url.Values, query *Query) error {
