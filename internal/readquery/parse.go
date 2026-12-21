@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // reservedQueryKeys are not column filters.
@@ -279,35 +281,210 @@ func parseSelect(raw string, query *Query) error {
 		query.SelectAll = true
 		return nil
 	}
-	parts := splitSelectParts(raw)
-	columnCount, embedCount := countSelectParts(parts)
-	query.Columns = make([]Column, 0, columnCount)
-	query.Embeds = make([]Embed, 0, embedCount)
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if part == "*" {
-			query.Columns = append(query.Columns, Column{Star: true})
-			continue
-		}
-		if isEmbedPart(part) {
-			embed, err := parseEmbedPart(part)
-			if err != nil {
-				return err
-			}
-			query.Embeds = append(query.Embeds, embed)
-			continue
-		}
-		column, err := parseSelectPart(part)
-		if err != nil {
-			return err
-		}
-		query.Columns = append(query.Columns, column)
+	var closeOf []int
+	if strings.IndexByte(raw, '(') >= 0 {
+		closeOf = matchSelectParens(raw)
+	}
+	scanner := selectScanner{src: raw, closeOf: closeOf}
+	if err := scanner.parseList(query, false); err != nil {
+		return err
 	}
 	recordSelectAll(query)
 	return nil
+}
+
+// matchSelectParens maps each '(' byte index to its matching ')' byte index
+// in one O(n) pass. Unmatched '(' positions map to -1.
+func matchSelectParens(raw string) []int {
+	n := len(raw)
+	closeOf := make([]int, n)
+	var stack []int
+	for i := 0; i < n; i++ {
+		closeOf[i] = -1
+		switch raw[i] {
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if len(stack) > 0 {
+				open := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				closeOf[open] = i
+			}
+		}
+	}
+	return closeOf
+}
+
+type selectScanner struct {
+	src     string
+	pos     int
+	closeOf []int
+}
+
+func (s *selectScanner) skipSpace() {
+	s.pos = skipSpaceFrom(s.src, s.pos)
+}
+
+func skipSpaceFrom(src string, pos int) int {
+	end := len(src)
+	for pos < end {
+		r, size := utf8.DecodeRuneInString(src[pos:])
+		if !unicode.IsSpace(r) {
+			return pos
+		}
+		pos += size
+	}
+	return pos
+}
+
+func (s *selectScanner) parseList(query *Query, stopOnClose bool) error {
+	end := len(s.src)
+	for {
+		s.skipSpace()
+		if s.pos >= end {
+			return nil
+		}
+		ch := s.src[s.pos]
+		if ch == ',' {
+			s.pos++
+			continue
+		}
+		if stopOnClose && ch == ')' {
+			s.pos++
+			return nil
+		}
+		if err := s.parseItem(query, stopOnClose); err != nil {
+			return err
+		}
+		if s.pos < end && s.src[s.pos] == ',' {
+			s.pos++
+		}
+	}
+}
+
+func (s *selectScanner) parseItem(query *Query, stopOnClose bool) error {
+	start := s.pos
+	s.scanUntilDelimiter(stopOnClose)
+	if s.pos < len(s.src) && s.src[s.pos] == '(' {
+		return s.parseParenItem(query, start, stopOnClose)
+	}
+	return appendSelectColumn(query, strings.TrimSpace(s.src[start:s.pos]))
+}
+
+func (s *selectScanner) scanUntilDelimiter(stopOnClose bool) {
+	end := len(s.src)
+	for s.pos < end {
+		ch := s.src[s.pos]
+		if ch == ',' || ch == '(' || (stopOnClose && ch == ')') {
+			return
+		}
+		s.pos++
+	}
+}
+
+func (s *selectScanner) parseParenItem(query *Query, start int, stopOnClose bool) error {
+	openPos := s.pos
+	closePos := s.closeOf[openPos]
+	if closePos < 0 || !s.isEmbedBoundary(closePos+1, stopOnClose) {
+		s.scanBalancedRest(stopOnClose)
+		return appendSelectColumn(query, strings.TrimSpace(s.src[start:s.pos]))
+	}
+	// Empty name() stays a computed-field or aggregate form, not an embed.
+	if skipSpaceFrom(s.src, openPos+1) == closePos {
+		s.pos = closePos + 1
+		return appendSelectColumn(query, strings.TrimSpace(s.src[start:s.pos]))
+	}
+	head := strings.TrimSpace(s.src[start:openPos])
+	rawPart := strings.TrimSpace(s.src[start : closePos+1])
+	if err := validateEmbedHead(head, rawPart); err != nil {
+		return err
+	}
+	s.pos = openPos + 1
+	nested := Query{}
+	if err := s.parseList(&nested, true); err != nil {
+		return err
+	}
+	embed := buildEmbed(head, nested)
+	query.Embeds = append(query.Embeds, embed)
+	return nil
+}
+
+func (s *selectScanner) isEmbedBoundary(afterClose int, stopOnClose bool) bool {
+	next := skipSpaceFrom(s.src, afterClose)
+	if next >= len(s.src) {
+		return true
+	}
+	ch := s.src[next]
+	return ch == ',' || (stopOnClose && ch == ')')
+}
+
+func (s *selectScanner) scanBalancedRest(stopOnClose bool) {
+	depth := 0
+	end := len(s.src)
+	for s.pos < end {
+		ch := s.src[s.pos]
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 && stopOnClose {
+				return
+			}
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				return
+			}
+		}
+		s.pos++
+	}
+}
+
+func appendSelectColumn(query *Query, part string) error {
+	if part == "" {
+		return nil
+	}
+	if part == "*" {
+		query.Columns = append(query.Columns, Column{Star: true})
+		return nil
+	}
+	column, err := parseSelectPart(part)
+	if err != nil {
+		return err
+	}
+	query.Columns = append(query.Columns, column)
+	return nil
+}
+
+func validateEmbedHead(head, rawPart string) error {
+	_, resource, hint, _ := splitEmbedHead(head)
+	for _, modifier := range strings.Split(hint, "!") {
+		if modifier == "inner" || modifier == "left" {
+			return ParseFailure{
+				Message: "PostgREST embed join types !inner and !left are not supported",
+				Gap:     true,
+			}
+		}
+	}
+	if resource == "" {
+		return ParseFailure{Message: "embed select '" + rawPart + "' needs a resource name"}
+	}
+	return nil
+}
+
+func buildEmbed(head string, nested Query) Embed {
+	alias, resource, hint, spread := splitEmbedHead(head)
+	recordSelectAll(&nested)
+	return Embed{
+		Resource: resource,
+		Alias:    alias,
+		Hint:     hint,
+		Spread:   spread,
+		Columns:  nested.Columns,
+		Embeds:   nested.Embeds,
+	}
 }
 
 // recordSelectAll records select-all when every selected column is a * part.
@@ -324,85 +501,6 @@ func recordSelectAll(query *Query) {
 	}
 	query.Columns = query.Columns[:0]
 	query.SelectAll = true
-}
-
-func countSelectParts(parts []string) (columns, embeds int) {
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if isEmbedPart(part) {
-			embeds++
-			continue
-		}
-		columns++
-	}
-	return columns, embeds
-}
-
-// splitSelectParts splits a select list on commas that are not inside
-// parentheses, so orders(id,name) stays one part.
-func splitSelectParts(raw string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i, r := range raw {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				parts = append(parts, raw[start:i])
-				start = i + 1
-			}
-		}
-	}
-	parts = append(parts, raw[start:])
-	return parts
-}
-
-func isEmbedPart(part string) bool {
-	open := strings.IndexByte(part, '(')
-	if open < 0 || !strings.HasSuffix(part, ")") {
-		return false
-	}
-	// Empty name() stays a computed-field form. Embeds use name(*) or name(cols).
-	inner := strings.TrimSpace(part[open+1 : len(part)-1])
-	return inner != ""
-}
-
-func parseEmbedPart(part string) (Embed, error) {
-	open := strings.IndexByte(part, '(')
-	if open < 0 || !strings.HasSuffix(part, ")") {
-		return Embed{}, ParseFailure{Message: "embed select '" + part + "' needs parentheses"}
-	}
-	head := part[:open]
-	inner := part[open+1 : len(part)-1]
-	alias, resource, hint, spread := splitEmbedHead(head)
-	for _, modifier := range strings.Split(hint, "!") {
-		if modifier == "inner" || modifier == "left" {
-			return Embed{}, ParseFailure{
-				Message: "PostgREST embed join types !inner and !left are not supported",
-				Gap:     true,
-			}
-		}
-	}
-	if resource == "" {
-		return Embed{}, ParseFailure{Message: "embed select '" + part + "' needs a resource name"}
-	}
-	embed := Embed{Resource: resource, Alias: alias, Hint: hint, Spread: spread}
-	nested := Query{}
-	if err := parseSelect(inner, &nested); err != nil {
-		return Embed{}, err
-	}
-	embed.Columns = nested.Columns
-	embed.Embeds = nested.Embeds
-	return embed, nil
 }
 
 // splitEmbedHead reads alias:resource!hint and an optional ... spread mark
