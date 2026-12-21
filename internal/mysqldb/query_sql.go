@@ -1,6 +1,7 @@
 package mysqldb
 
 import (
+	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
@@ -364,65 +365,122 @@ func buildOrder(table schemacache.Table, orders []readquery.Order) (string, erro
 }
 
 func buildWhere(table schemacache.Table, query readquery.Query) (string, []any, error) {
-	var parts []string
+	var buf bytes.Buffer
 	var args []any
+	count := 0
 	for _, filter := range query.Filters {
 		sql, filterArgs, err := filterSQL(table, filter)
 		if err != nil {
 			return "", nil, err
 		}
-		parts = append(parts, sql)
+		if count > 0 {
+			buf.WriteString(" AND ")
+		}
+		buf.WriteString(sql)
 		args = append(args, filterArgs...)
+		count++
 	}
 	for _, group := range query.Groups {
-		sql, groupArgs, err := groupSQL(table, group)
+		sepMark := buf.Len()
+		if count > 0 {
+			buf.WriteString(" AND ")
+		}
+		written, err := writeGroupSQL(&buf, &args, table, group)
 		if err != nil {
 			return "", nil, err
 		}
-		if sql == "" {
+		if !written {
+			buf.Truncate(sepMark)
 			continue
 		}
-		parts = append(parts, sql)
-		args = append(args, groupArgs...)
+		count++
 	}
-	if len(parts) == 0 {
+	if count == 0 {
 		return "", nil, nil
 	}
-	return strings.Join(parts, " AND "), args, nil
+	return buf.String(), args, nil
 }
 
-func groupSQL(table schemacache.Table, group readquery.Group) (string, []any, error) {
-	var parts []string
-	var args []any
-	for _, filter := range group.Filters {
+func writeGroupSQL(
+	buf *bytes.Buffer,
+	args *[]any,
+	table schemacache.Table,
+	group readquery.Group,
+) (bool, error) {
+	mark := buf.Len()
+	if group.Negated {
+		buf.WriteString("NOT ")
+	}
+	buf.WriteByte('(')
+	joiner := groupJoiner(group.Or)
+	count, err := writeGroupFilters(buf, args, table, group.Filters, joiner)
+	if err != nil {
+		return false, err
+	}
+	count, err = writeNestedGroups(buf, args, table, group.Groups, joiner, count)
+	if err != nil {
+		return false, err
+	}
+	if count == 0 {
+		buf.Truncate(mark)
+		return false, nil
+	}
+	buf.WriteByte(')')
+	return true, nil
+}
+
+func groupJoiner(or bool) string {
+	if or {
+		return " OR "
+	}
+	return " AND "
+}
+
+func writeGroupFilters(
+	buf *bytes.Buffer,
+	args *[]any,
+	table schemacache.Table,
+	filters []readquery.Filter,
+	joiner string,
+) (int, error) {
+	count := 0
+	for _, filter := range filters {
 		sql, filterArgs, err := filterSQL(table, filter)
 		if err != nil {
-			return "", nil, err
+			return 0, err
 		}
-		parts = append(parts, sql)
-		args = append(args, filterArgs...)
+		if count > 0 {
+			buf.WriteString(joiner)
+		}
+		buf.WriteString(sql)
+		*args = append(*args, filterArgs...)
+		count++
 	}
-	for _, nested := range group.Groups {
-		sql, nestedArgs, err := groupSQL(table, nested)
-		if err != nil {
-			return "", nil, err
+	return count, nil
+}
+
+func writeNestedGroups(
+	buf *bytes.Buffer,
+	args *[]any,
+	table schemacache.Table,
+	groups []readquery.Group,
+	joiner string,
+	count int,
+) (int, error) {
+	for _, nested := range groups {
+		sepMark := buf.Len()
+		if count > 0 {
+			buf.WriteString(joiner)
 		}
-		if sql == "" {
+		written, err := writeGroupSQL(buf, args, table, nested)
+		if err != nil {
+			return 0, err
+		}
+		if !written {
+			buf.Truncate(sepMark)
 			continue
 		}
-		parts = append(parts, sql)
-		args = append(args, nestedArgs...)
+		count++
 	}
-	if len(parts) == 0 {
-		return "", nil, nil
-	}
-	joiner := " AND "
-	if group.Or {
-		joiner = " OR "
-	}
-	sql := "(" + strings.Join(parts, joiner) + ")"
-	if group.Negated {
-		sql = "NOT " + sql
-	}
-	return sql, args, nil
+	return count, nil
 }
