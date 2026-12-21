@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func parseFilter(column, raw string) (Filter, error) {
@@ -236,19 +238,54 @@ func parseGroup(raw string, or bool) (Group, error) {
 	if !strings.HasPrefix(body, "(") || !strings.HasSuffix(body, ")") {
 		return Group{}, ParseFailure{Message: "logical filter needs a list in parentheses"}
 	}
-	inner := strings.TrimSuffix(strings.TrimPrefix(body, "("), ")")
-	group := Group{Or: or, Negated: negated}
-	parts, err := splitTopLevel(inner)
+	scanner := groupScanner{src: body}
+	group, err := scanner.parseParens(or, negated)
 	if err != nil {
 		return Group{}, err
 	}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
+	if scanner.pos != len(scanner.src) {
+		return Group{}, ParseFailure{Message: "logical filter has unbalanced parentheses"}
+	}
+	return group, nil
+}
+
+type groupScanner struct {
+	src string
+	pos int
+}
+
+func (s *groupScanner) skipSpace() {
+	end := len(s.src)
+	for s.pos < end {
+		r, size := utf8.DecodeRuneInString(s.src[s.pos:])
+		if !unicode.IsSpace(r) {
+			return
+		}
+		s.pos += size
+	}
+}
+
+func (s *groupScanner) parseParens(or, negated bool) (Group, error) {
+	s.pos++
+	group := Group{Or: or, Negated: negated}
+	for {
+		s.skipSpace()
+		if s.pos >= len(s.src) {
+			return Group{}, ParseFailure{Message: "logical filter has unbalanced parentheses or quotes"}
+		}
+		if s.src[s.pos] == ')' {
+			s.pos++
+			break
+		}
+		if s.src[s.pos] == ',' {
+			s.pos++
 			continue
 		}
-		if err := appendGroupPart(&group, part); err != nil {
+		if err := s.parseMember(&group); err != nil {
 			return Group{}, err
+		}
+		if s.pos < len(s.src) && s.src[s.pos] == ',' {
+			s.pos++
 		}
 	}
 	if err := requireNonEmptyGroup(group); err != nil {
@@ -257,15 +294,75 @@ func parseGroup(raw string, or bool) (Group, error) {
 	return group, nil
 }
 
-func appendGroupPart(group *Group, part string) error {
-	if isNestedGroup(part) {
-		nested, err := parseNestedGroup(part)
+type nestedGroupHeader struct {
+	or        bool
+	negated   bool
+	prefixLen int
+}
+
+func (s *groupScanner) parseMember(group *Group) error {
+	if header, ok := matchNestedGroupPrefix(s.src[s.pos:]); ok {
+		s.pos += header.prefixLen
+		nested, err := s.parseParens(header.or, header.negated)
 		if err != nil {
 			return err
+		}
+		s.skipSpace()
+		if s.pos < len(s.src) && s.src[s.pos] != ',' && s.src[s.pos] != ')' {
+			return ParseFailure{Message: "logical filter needs a list in parentheses"}
 		}
 		group.Groups = append(group.Groups, nested)
 		return nil
 	}
+	part, err := s.scanLeaf()
+	if err != nil {
+		return err
+	}
+	return appendLeafFilter(group, part)
+}
+
+func matchNestedGroupPrefix(rest string) (nestedGroupHeader, bool) {
+	switch {
+	case strings.HasPrefix(rest, "or("):
+		return nestedGroupHeader{or: true, prefixLen: 2}, true
+	case strings.HasPrefix(rest, "and("):
+		return nestedGroupHeader{prefixLen: 3}, true
+	case strings.HasPrefix(rest, "not.or("):
+		return nestedGroupHeader{or: true, negated: true, prefixLen: 6}, true
+	case strings.HasPrefix(rest, "not.and("):
+		return nestedGroupHeader{negated: true, prefixLen: 7}, true
+	default:
+		return nestedGroupHeader{}, false
+	}
+}
+
+func (s *groupScanner) scanLeaf() (string, error) {
+	start := s.pos
+	end := len(s.src)
+	depth := 0
+	inQuotes := false
+	for s.pos < end {
+		ch := s.src[s.pos]
+		switch {
+		case ch == '"':
+			inQuotes = !inQuotes
+		case inQuotes:
+		case ch == '(':
+			depth++
+		case ch == ')':
+			if depth == 0 {
+				return strings.TrimSpace(s.src[start:s.pos]), nil
+			}
+			depth--
+		case ch == ',' && depth == 0:
+			return strings.TrimSpace(s.src[start:s.pos]), nil
+		}
+		s.pos++
+	}
+	return "", ParseFailure{Message: "logical filter has unbalanced parentheses or quotes"}
+}
+
+func appendLeafFilter(group *Group, part string) error {
 	column, rest, found := strings.Cut(part, ".")
 	if !found {
 		return ParseFailure{Message: fmt.Sprintf("filter '%s' needs an operator", part)}
@@ -276,66 +373,4 @@ func appendGroupPart(group *Group, part string) error {
 	}
 	group.Filters = append(group.Filters, filter)
 	return nil
-}
-
-func isNestedGroup(part string) bool {
-	return strings.HasPrefix(part, "or(") ||
-		strings.HasPrefix(part, "and(") ||
-		strings.HasPrefix(part, "not.or(") ||
-		strings.HasPrefix(part, "not.and(")
-}
-
-func parseNestedGroup(part string) (Group, error) {
-	negated := false
-	body := part
-	if strings.HasPrefix(body, "not.") {
-		negated = true
-		body = strings.TrimPrefix(body, "not.")
-	}
-	or := strings.HasPrefix(body, "or")
-	body = strings.TrimPrefix(strings.TrimPrefix(body, "or"), "and")
-	group, err := parseGroup(body, or)
-	if err != nil {
-		return Group{}, err
-	}
-	group.Negated = negated
-	return group, nil
-}
-
-func splitTopLevel(raw string) ([]string, error) {
-	var parts []string
-	var current strings.Builder
-	depth := 0
-	inQuotes := false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		switch {
-		case ch == '"':
-			inQuotes = !inQuotes
-			current.WriteByte(ch)
-		case inQuotes:
-			current.WriteByte(ch)
-		case ch == '(':
-			depth++
-			current.WriteByte(ch)
-		case ch == ')':
-			if depth == 0 {
-				return nil, ParseFailure{Message: "logical filter has unbalanced parentheses"}
-			}
-			depth--
-			current.WriteByte(ch)
-		case ch == ',' && depth == 0:
-			parts = append(parts, current.String())
-			current.Reset()
-		default:
-			current.WriteByte(ch)
-		}
-	}
-	if depth != 0 || inQuotes {
-		return nil, ParseFailure{Message: "logical filter has unbalanced parentheses or quotes"}
-	}
-	if current.Len() > 0 {
-		parts = append(parts, current.String())
-	}
-	return parts, nil
 }

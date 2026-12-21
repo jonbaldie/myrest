@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -581,6 +582,116 @@ func TestParseRetainsWhetherTheScalarValueWasQuoted(t *testing.T) {
 			}
 			if filter.ValueQuoted != test.quoted {
 				t.Fatalf("%s: value quoted = %t, want %t", test.raw, filter.ValueQuoted, test.quoted)
+			}
+		})
+	}
+}
+
+func TestParseNestedLogicalGroupsScaleLinearly(t *testing.T) {
+	buildNested := func(depth int) url.Values {
+		var b strings.Builder
+		b.WriteByte('(')
+		for i := 0; i < depth; i++ {
+			b.WriteString("or(")
+		}
+		b.WriteString("id.eq.1")
+		for i := 0; i < depth; i++ {
+			b.WriteByte(')')
+		}
+		b.WriteByte(')')
+		return url.Values{"or": {b.String()}}
+	}
+
+	query, err := readquery.Parse(buildNested(200), readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse nested d=200: %v", err)
+	}
+	cur := query.Groups[0]
+	for i := 0; i < 200; i++ {
+		if !cur.Or || len(cur.Groups) != 1 {
+			t.Fatalf("depth %d: got group %#v", i, cur)
+		}
+		cur = cur.Groups[0]
+	}
+	if len(cur.Filters) != 1 || cur.Filters[0].Column != "id" || cur.Filters[0].Value != "1" {
+		t.Fatalf("leaf filters = %#v", cur.Filters)
+	}
+
+	measureAlloc := func(vals url.Values) uint64 {
+		var m1, m2 runtime.MemStats
+		runtime.ReadMemStats(&m1)
+		if _, err := readquery.Parse(vals, readquery.CountNone); err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		runtime.ReadMemStats(&m2)
+		return m2.TotalAlloc - m1.TotalAlloc
+	}
+	small := measureAlloc(buildNested(500))
+	large := measureAlloc(buildNested(2000))
+	ratio := float64(large) / float64(small)
+	if ratio > 6.0 {
+		t.Fatalf("nested logical group allocs grew superlinearly for 4x depth: d=500 %d B, d=2000 %d B (ratio %.1fx, want <= 6.0x)",
+			small, large, ratio)
+	}
+}
+
+func TestParseLogicalGroupScannerEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	query, err := readquery.Parse(url.Values{
+		"or": {`( , and( id.in.(1,2), not.or(name.eq."(a,b)"), not.and(id.eq.3) ) , )`},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse nested mixed: %v", err)
+	}
+	if len(query.Groups) != 1 || !query.Groups[0].Or || query.Groups[0].Negated || len(query.Groups[0].Groups) != 1 {
+		t.Fatalf("top group = %#v", query.Groups)
+	}
+	andGroup := query.Groups[0].Groups[0]
+	if andGroup.Or || andGroup.Negated || len(andGroup.Filters) != 1 || len(andGroup.Groups) != 2 {
+		t.Fatalf("andGroup = %#v", andGroup)
+	}
+	if !reflect.DeepEqual(andGroup.Filters[0].Values, []string{"1", "2"}) {
+		t.Fatalf("in values = %#v", andGroup.Filters[0].Values)
+	}
+	notOr := andGroup.Groups[0]
+	if !notOr.Or || !notOr.Negated || len(notOr.Filters) != 1 || notOr.Filters[0].Value != "(a,b)" || !notOr.Filters[0].ValueQuoted {
+		t.Fatalf("notOr = %#v", notOr)
+	}
+	notAnd := andGroup.Groups[1]
+	if notAnd.Or || !notAnd.Negated || len(notAnd.Filters) != 1 || notAnd.Filters[0].Value != "3" {
+		t.Fatalf("notAnd = %#v", notAnd)
+	}
+
+	negQuery, err := readquery.Parse(url.Values{"not.and": {`(or(id.eq.1),id.eq.2)`}}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse not.and: %v", err)
+	}
+	if len(negQuery.Groups) != 1 || negQuery.Groups[0].Or || !negQuery.Groups[0].Negated {
+		t.Fatalf("not.and group = %#v", negQuery.Groups)
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{name: "extra closing paren", raw: `(id.eq.1))`},
+		{name: "unclosed inner group", raw: `(or(id.eq.1)`},
+		{name: "trailing text after nested group", raw: `(or(id.eq.1)junk)`},
+		{name: "adjacent nested groups without comma", raw: `(or(id.eq.1)or(id.eq.2))`},
+		{name: "empty group", raw: `( , )`},
+		{name: "missing operator in leaf", raw: `(id)`},
+		{name: "unclosed leaf in-list paren", raw: `(id.in.(1,2)`},
+		{name: "unclosed quote in leaf", raw: `(name.eq."unclosed)`},
+		{name: "unclosed quote in nested group", raw: `(or(name.eq."unclosed))`},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := readquery.Parse(url.Values{"or": {tc.raw}}, readquery.CountNone)
+			var failure readquery.ParseFailure
+			if err == nil || !errors.As(err, &failure) {
+				t.Fatalf("or=%s: err = %v, want ParseFailure", tc.raw, err)
 			}
 		})
 	}

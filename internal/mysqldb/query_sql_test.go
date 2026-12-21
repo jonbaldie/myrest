@@ -3,6 +3,7 @@ package mysqldb
 import (
 	"errors"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -438,5 +439,114 @@ func TestBuildSelectAppliesLimitZeroEmbedPageInSQL(t *testing.T) {
 	want := "SELECT `id`, `item_id` FROM `shop`.`orders` WHERE `item_id` IN (?) LIMIT 0"
 	if parts.statement != want {
 		t.Fatalf("statement = %q, want %q", parts.statement, want)
+	}
+}
+
+func TestBuildSelectNestedGroupsScaleLinearly(t *testing.T) {
+	table := schemacache.Table{
+		ID:      schemacache.TableID{Database: "shop", Name: "items"},
+		Columns: []schemacache.Column{{Name: "id", DataType: "bigint"}},
+	}
+	buildNested := func(depth int) readquery.Query {
+		g := readquery.Group{
+			Or:      true,
+			Filters: []readquery.Filter{{Column: "id", Op: readquery.OpEq, Value: "1"}},
+		}
+		for i := 0; i < depth; i++ {
+			g = readquery.Group{
+				Or:      true,
+				Filters: []readquery.Filter{{Column: "id", Op: readquery.OpEq, Value: "1"}},
+				Groups:  []readquery.Group{g},
+			}
+		}
+		return readquery.Query{Columns: []readquery.Column{{Name: "id"}}, Groups: []readquery.Group{g}}
+	}
+
+	measureAlloc := func(q readquery.Query) uint64 {
+		var m1, m2 runtime.MemStats
+		runtime.ReadMemStats(&m1)
+		parts, err := buildSelect(table, q)
+		if err != nil {
+			t.Fatalf("buildSelect: %v", err)
+		}
+		if len(parts.args) == 0 || !strings.HasPrefix(parts.statement, "SELECT `id` FROM `shop`.`items` WHERE (") {
+			t.Fatalf("unexpected sqlParts: len(args)=%d stmt=%q", len(parts.args), parts.statement[:min(60, len(parts.statement))])
+		}
+		runtime.ReadMemStats(&m2)
+		return m2.TotalAlloc - m1.TotalAlloc
+	}
+	small := measureAlloc(buildNested(500))
+	large := measureAlloc(buildNested(2000))
+	ratio := float64(large) / float64(small)
+	if ratio > 6.0 {
+		t.Fatalf("nested groupSQL allocs grew superlinearly for 4x depth: d=500 %d B, d=2000 %d B (ratio %.1fx, want <= 6.0x)",
+			small, large, ratio)
+	}
+}
+
+func TestBuildSelectGroupSQLParityAndEmptyRollback(t *testing.T) {
+	t.Parallel()
+
+	table := schemacache.Table{
+		ID:      schemacache.TableID{Database: "shop", Name: "items"},
+		Columns: []schemacache.Column{{Name: "id"}, {Name: "name"}},
+	}
+
+	parts, err := buildSelect(table, readquery.Query{
+		Columns: []readquery.Column{{Name: "id"}},
+		Filters: []readquery.Filter{{Column: "id", Op: readquery.OpGt, Value: "0"}},
+		Groups: []readquery.Group{
+			{},
+			{
+				Or:      true,
+				Negated: true,
+				Filters: []readquery.Filter{
+					{Column: "id", Op: readquery.OpEq, Value: "1"},
+					{Column: "name", Op: readquery.OpEq, Value: "a"},
+				},
+				Groups: []readquery.Group{
+					{Groups: []readquery.Group{{}}},
+					{
+						Or: false,
+						Filters: []readquery.Filter{
+							{Column: "id", Op: readquery.OpEq, Value: "2"},
+							{Column: "name", Op: readquery.OpEq, Value: "b"},
+						},
+					},
+				},
+			},
+			{Groups: []readquery.Group{{}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildSelect: %v", err)
+	}
+	want := "SELECT `id` FROM `shop`.`items` WHERE `id` > ? AND NOT (`id` = ? OR `name` = ? OR (`id` = ? AND `name` = ?))"
+	if parts.statement != want {
+		t.Fatalf("statement = %q, want %q", parts.statement, want)
+	}
+	wantArgs := []any{"0", "1", "a", "2", "b"}
+	if len(parts.args) != len(wantArgs) {
+		t.Fatalf("args = %#v, want %#v", parts.args, wantArgs)
+	}
+	for i, w := range wantArgs {
+		if parts.args[i] != w {
+			t.Fatalf("args[%d] = %#v, want %#v", i, parts.args[i], w)
+		}
+	}
+
+	// Unknown column inside nested group must propagate ColumnNotFound.
+	_, err = buildSelect(table, readquery.Query{
+		Columns: []readquery.Column{{Name: "id"}},
+		Groups: []readquery.Group{{
+			Or: true,
+			Groups: []readquery.Group{{
+				Filters: []readquery.Filter{{Column: "missing", Op: readquery.OpEq, Value: "1"}},
+			}},
+		}},
+	})
+	var missing readquery.ColumnNotFound
+	if !errors.As(err, &missing) || missing.Name != "missing" {
+		t.Fatalf("err = %v, want ColumnNotFound(missing)", err)
 	}
 }
