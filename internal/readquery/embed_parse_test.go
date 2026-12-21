@@ -3,7 +3,9 @@ package readquery_test
 import (
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jonbaldie/myrest/internal/readquery"
 )
@@ -284,6 +286,118 @@ func TestParseChainedEmbedParamRefusals(t *testing.T) {
 		var failure readquery.ParseFailure
 		if !errors.As(err, &failure) || failure.Message != tc.message {
 			t.Fatalf("%s: err = %v, want %q", tc.key, err, tc.message)
+		}
+	}
+}
+
+func TestParseNestedEmbedsScaleLinearly(t *testing.T) {
+	buildNested := func(depth int) url.Values {
+		var b strings.Builder
+		for i := 0; i < depth; i++ {
+			b.WriteString("items(")
+		}
+		b.WriteString("id")
+		for i := 0; i < depth; i++ {
+			b.WriteByte(')')
+		}
+		return url.Values{"select": {b.String()}}
+	}
+
+	query, err := readquery.Parse(buildNested(200), readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse nested d=200: %v", err)
+	}
+	cur := query.Embeds
+	for i := 0; i < 200; i++ {
+		if len(cur) != 1 || cur[0].Resource != "items" {
+			t.Fatalf("depth %d: embeds = %#v", i, cur)
+		}
+		if i == 199 {
+			if len(cur[0].Columns) != 1 || cur[0].Columns[0].Name != "id" {
+				t.Fatalf("leaf columns = %#v", cur[0].Columns)
+			}
+		}
+		cur = cur[0].Embeds
+	}
+
+	// Issue #293: nested embeds and malformed deeply-nested select inputs must
+	// all run in O(n) time (not O(d^2)).
+	cases := []struct {
+		name    string
+		sel     string
+		wantErr bool
+	}{
+		{name: "valid nested d=10000", sel: buildNested(10000).Get("select")},
+		{name: "unclosed nested parens d=10000", sel: strings.Repeat("a(", 10000) + "id"},
+		{name: "trailing junk nested d=10000", sel: strings.Repeat("a(", 10000) + "id" + strings.Repeat(")x", 10000)},
+		{name: "empty resource nested d=10000", sel: strings.Repeat("(", 10000) + "id" + strings.Repeat(")", 10000), wantErr: true},
+	}
+	for _, tc := range cases {
+		start := time.Now()
+		_, err := readquery.Parse(url.Values{"select": {tc.sel}}, readquery.CountNone)
+		elapsed := time.Since(start)
+		if tc.wantErr && err == nil {
+			t.Fatalf("%s: expected error, got nil", tc.name)
+		}
+		if !tc.wantErr && err != nil {
+			t.Fatalf("%s: unexpected err = %v", tc.name, err)
+		}
+		if elapsed > 250*time.Millisecond {
+			t.Fatalf("%s took %v, want <= 250ms (quadratic rescanning)", tc.name, elapsed)
+		}
+	}
+}
+
+func TestParseSelectScannerEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// Whitespace, empty commas, star inside embed, aggregates, and nested embeds.
+	query, err := readquery.Parse(url.Values{
+		"select": {" , id , count() , items( * , sub( id , name ) ) , ...extra(id) , "},
+	}, readquery.CountNone)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(query.Columns) != 2 || query.Columns[0].Name != "id" || query.Columns[1].Agg != readquery.AggCount {
+		t.Fatalf("columns = %#v", query.Columns)
+	}
+	if len(query.Embeds) != 2 {
+		t.Fatalf("embeds = %#v", query.Embeds)
+	}
+	if query.Embeds[0].Resource != "items" || len(query.Embeds[0].Columns) != 0 || len(query.Embeds[0].Embeds) != 1 {
+		t.Fatalf("first embed = %#v", query.Embeds[0])
+	}
+	if !query.Embeds[1].Spread || query.Embeds[1].Resource != "extra" {
+		t.Fatalf("second embed = %#v", query.Embeds[1])
+	}
+
+	// Empty resource name before '(' includes full untruncated part in error message.
+	_, err = readquery.Parse(url.Values{"select": {"(id::int)"}}, readquery.CountNone)
+	var failure readquery.ParseFailure
+	if !errors.As(err, &failure) || failure.Gap || failure.Message != "embed select '(id::int)' needs a resource name" {
+		t.Fatalf("select=(id::int) err = %v, want untruncated resource name error", err)
+	}
+
+	// Unclosed "(id::int" is not an embed and falls through to plain column cast refusal.
+	_, err = readquery.Parse(url.Values{"select": {"(id::int"}}, readquery.CountNone)
+	if !errors.As(err, &failure) || !failure.Gap {
+		t.Fatalf("select=(id::int err = %v, want gap cast refusal", err)
+	}
+
+	// Join type refusal takes precedence even when nested content has an error.
+	_, err = readquery.Parse(url.Values{"select": {"orders!inner(id::int)"}}, readquery.CountNone)
+	if !errors.As(err, &failure) || !failure.Gap || !strings.Contains(failure.Message, "join types") {
+		t.Fatalf("select=orders!inner(id::int) err = %v, want join types gap", err)
+	}
+
+	// Trailing text after ')' or unclosed '(' falls through to plain column parsing without recursing.
+	for _, raw := range []string{"items(id)extra", "items(sub!inner(id))extra", "items(id", "count()extra"} {
+		q, err := readquery.Parse(url.Values{"select": {raw}}, readquery.CountNone)
+		if err != nil {
+			t.Fatalf("select=%q err = %v", raw, err)
+		}
+		if len(q.Embeds) != 0 || len(q.Columns) != 1 || q.Columns[0].Name != raw {
+			t.Fatalf("select=%q got cols=%#v embeds=%#v", raw, q.Columns, q.Embeds)
 		}
 	}
 }
