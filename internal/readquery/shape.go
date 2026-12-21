@@ -3,6 +3,8 @@ package readquery
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,10 +139,106 @@ func projectOne(row rows.Row, columns []Column, keepEmbed map[string]bool) (rows
 	return rows.Row{Columns: names, Values: values}, nil
 }
 
+type compiledFilter struct {
+	filter Filter
+	in     *inSet
+}
+
+type compiledGroup struct {
+	or      bool
+	negated bool
+	filters []compiledFilter
+	groups  []compiledGroup
+}
+
+type inSet struct {
+	texts    map[string]struct{}
+	floats   map[float64]struct{}
+	hasTrue  bool
+	hasFalse bool
+}
+
+func compileFilters(filters []Filter) []compiledFilter {
+	if len(filters) == 0 {
+		return nil
+	}
+	out := make([]compiledFilter, len(filters))
+	for i, filter := range filters {
+		cf := compiledFilter{filter: filter}
+		if filter.Op == OpIn {
+			cf.in = newInSet(filter.Values)
+		}
+		out[i] = cf
+	}
+	return out
+}
+
+func compileGroups(groups []Group) []compiledGroup {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]compiledGroup, len(groups))
+	for i, group := range groups {
+		out[i] = compiledGroup{
+			or:      group.Or,
+			negated: group.Negated,
+			filters: compileFilters(group.Filters),
+			groups:  compileGroups(group.Groups),
+		}
+	}
+	return out
+}
+
+func newInSet(candidates []string) *inSet {
+	set := &inSet{
+		texts:  make(map[string]struct{}, len(candidates)),
+		floats: make(map[float64]struct{}),
+	}
+	for _, candidate := range candidates {
+		set.texts[candidate] = struct{}{}
+		if parsed, err := strconv.ParseFloat(candidate, 64); err == nil && !math.IsNaN(parsed) {
+			set.floats[parsed] = struct{}{}
+		}
+		if parsed, err := strconv.ParseBool(candidate); err == nil {
+			if parsed {
+				set.hasTrue = true
+			} else {
+				set.hasFalse = true
+			}
+		}
+	}
+	return set
+}
+
+func (s *inSet) matches(value any) bool {
+	if text, ok := valueAsString(value); ok {
+		if _, hit := s.texts[text]; hit {
+			return true
+		}
+	}
+	if left, ok := asFloat(value); ok {
+		_, hit := s.floats[left]
+		return hit
+	}
+	left, ok := value.(bool)
+	if !ok {
+		return false
+	}
+	if left {
+		return s.hasTrue
+	}
+	return s.hasFalse
+}
+
 func filterRowSet(set []rows.Row, filters []Filter, groups []Group) ([]rows.Row, error) {
+	if len(set) == 0 {
+		return []rows.Row{}, nil
+	}
+	compiledF := compileFilters(filters)
+	compiledG := compileGroups(groups)
 	filtered := make([]rows.Row, 0, len(set))
 	for _, row := range set {
-		ok, err := rowMatches(row, filters, groups)
+		ok, err := rowMatches(row, compiledF, compiledG)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +249,7 @@ func filterRowSet(set []rows.Row, filters []Filter, groups []Group) ([]rows.Row,
 	return filtered, nil
 }
 
-func rowMatches(row rows.Row, filters []Filter, groups []Group) (bool, error) {
+func rowMatches(row rows.Row, filters []compiledFilter, groups []compiledGroup) (bool, error) {
 	for _, filter := range filters {
 		ok, err := matchFilter(row, filter)
 		if err != nil {
@@ -173,37 +271,37 @@ func rowMatches(row rows.Row, filters []Filter, groups []Group) (bool, error) {
 	return true, nil
 }
 
-func matchGroup(row rows.Row, group Group) (bool, error) {
-	if group.Or {
+func matchGroup(row rows.Row, group compiledGroup) (bool, error) {
+	if group.or {
 		return matchOrGroup(row, group)
 	}
-	ok, err := rowMatches(row, group.Filters, group.Groups)
+	ok, err := rowMatches(row, group.filters, group.groups)
 	if err != nil {
 		return false, err
 	}
-	return negate(ok, group.Negated), nil
+	return negate(ok, group.negated), nil
 }
 
-func matchOrGroup(row rows.Row, group Group) (bool, error) {
-	for _, filter := range group.Filters {
+func matchOrGroup(row rows.Row, group compiledGroup) (bool, error) {
+	for _, filter := range group.filters {
 		ok, err := matchFilter(row, filter)
 		if err != nil {
 			return false, err
 		}
 		if ok {
-			return negate(true, group.Negated), nil
+			return negate(true, group.negated), nil
 		}
 	}
-	for _, nested := range group.Groups {
+	for _, nested := range group.groups {
 		ok, err := matchGroup(row, nested)
 		if err != nil {
 			return false, err
 		}
 		if ok {
-			return negate(true, group.Negated), nil
+			return negate(true, group.negated), nil
 		}
 	}
-	return negate(false, group.Negated), nil
+	return negate(false, group.negated), nil
 }
 
 func negate(value, negated bool) bool {
@@ -213,7 +311,8 @@ func negate(value, negated bool) bool {
 	return value
 }
 
-func matchFilter(row rows.Row, filter Filter) (bool, error) {
+func matchFilter(row rows.Row, compiled compiledFilter) (bool, error) {
+	filter := compiled.filter
 	if filter.Path != nil {
 		return false, UnsupportedFeature{Message: "JSON path filters on RPC row sets are not available yet"}
 	}
@@ -221,7 +320,7 @@ func matchFilter(row rows.Row, filter Filter) (bool, error) {
 	if !ok {
 		return false, ColumnNotFound{Name: filter.Column}
 	}
-	matched, err := compareValue(value, filter)
+	matched, err := compareValue(value, compiled)
 	if err != nil {
 		return false, err
 	}
@@ -231,7 +330,8 @@ func matchFilter(row rows.Row, filter Filter) (bool, error) {
 	return matched, nil
 }
 
-func compareValue(value any, filter Filter) (bool, error) {
+func compareValue(value any, compiled compiledFilter) (bool, error) {
+	filter := compiled.filter
 	switch filter.Op {
 	case OpEq:
 		return valuesEqual(value, filter.Value), nil
@@ -242,7 +342,7 @@ func compareValue(value any, filter Filter) (bool, error) {
 	case OpLike, OpILike:
 		return compareLike(value, filter.Value, filter.Op == OpILike), nil
 	case OpIn:
-		return compareIn(value, filter.Values), nil
+		return compiled.in.matches(value), nil
 	case OpIs:
 		return matchIs(value, filter.Value)
 	case OpIsDistinct:
@@ -275,15 +375,6 @@ func compareLike(value any, pattern string, caseInsensitive bool) bool {
 		return false
 	}
 	return matchLike(text, pattern, caseInsensitive)
-}
-
-func compareIn(value any, candidates []string) bool {
-	for _, candidate := range candidates {
-		if valuesEqual(value, candidate) {
-			return true
-		}
-	}
-	return false
 }
 
 func compareIsDistinct(value any, filter Filter) bool {
@@ -468,16 +559,25 @@ func formatNumber(number float64) string {
 	return strconv.FormatFloat(number, 'f', -1, 64)
 }
 
+type sortKey struct {
+	column string
+	path   *JSONPath
+	desc   bool
+	colIdx int
+}
+
 func sortRows(set []rows.Row, order []Order) error {
-	if len(order) == 0 {
+	if len(order) == 0 || len(set) <= 1 {
 		return nil
 	}
+	uniform := hasUniformColumns(set)
+	keys := buildSortKeys(order, set[0].Columns, uniform)
 	var sortErr error
 	sort.SliceStable(set, func(i, j int) bool {
 		if sortErr != nil {
 			return false
 		}
-		less, err := rowLess(set[i], set[j], order)
+		less, err := rowLess(set[i], set[j], keys, uniform)
 		if err != nil {
 			sortErr = err
 			return false
@@ -487,26 +587,91 @@ func sortRows(set []rows.Row, order []Order) error {
 	return sortErr
 }
 
-func rowLess(left, right rows.Row, order []Order) (bool, error) {
+func hasUniformColumns(set []rows.Row) bool {
+	first := set[0].Columns
+	for _, row := range set[1:] {
+		if !slices.Equal(row.Columns, first) {
+			return false
+		}
+	}
+	return true
+}
+
+func indexColumns(columns []string) map[string]int {
+	colIndex := make(map[string]int, len(columns))
+	for i, name := range columns {
+		if _, exists := colIndex[name]; !exists {
+			colIndex[name] = i
+		}
+	}
+	return colIndex
+}
+
+func buildSortKeys(order []Order, columns []string, uniform bool) []sortKey {
+	var colIndex map[string]int
+	capacity := len(order)
+	if uniform {
+		colIndex = indexColumns(columns)
+		capacity = min(capacity, len(columns)+1)
+	}
+	seen := make(map[string]struct{}, capacity)
+	keys := make([]sortKey, 0, capacity)
 	for _, key := range order {
 		if key.Path != nil {
+			keys = append(keys, sortKey{column: key.Column, path: key.Path, desc: key.Desc, colIdx: -1})
+			break
+		}
+		if _, dup := seen[key.Column]; dup {
+			continue
+		}
+		seen[key.Column] = struct{}{}
+		idx := -1
+		if uniform {
+			if pos, ok := colIndex[key.Column]; ok {
+				idx = pos
+			}
+		}
+		keys = append(keys, sortKey{column: key.Column, desc: key.Desc, colIdx: idx})
+		if uniform && idx < 0 {
+			break
+		}
+	}
+	return keys
+}
+
+func rowLess(left, right rows.Row, keys []sortKey, uniform bool) (bool, error) {
+	for _, key := range keys {
+		if key.path != nil {
 			return false, UnsupportedFeature{Message: "JSON path order on RPC row sets is not available yet"}
 		}
-		lv, okLeft := lookupColumn(left, key.Column)
-		rv, okRight := lookupColumn(right, key.Column)
+		lv, okLeft := rowColumnValue(left, key, uniform)
+		rv, okRight := rowColumnValue(right, key, uniform)
 		if !okLeft || !okRight {
-			return false, ColumnNotFound{Name: key.Column}
+			return false, ColumnNotFound{Name: key.column}
 		}
 		cmp := compareAny(lv, rv)
 		if cmp == 0 {
 			continue
 		}
-		if key.Desc {
+		if key.desc {
 			return cmp > 0, nil
 		}
 		return cmp < 0, nil
 	}
 	return false, nil
+}
+
+func rowColumnValue(row rows.Row, key sortKey, uniform bool) (any, bool) {
+	if !uniform {
+		return lookupColumn(row, key.column)
+	}
+	if key.colIdx < 0 {
+		return nil, false
+	}
+	if key.colIdx < len(row.Values) {
+		return row.Values[key.colIdx], true
+	}
+	return nil, true
 }
 
 func compareAny(left, right any) int {
