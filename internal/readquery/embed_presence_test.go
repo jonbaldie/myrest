@@ -2,8 +2,11 @@ package readquery_test
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jonbaldie/myrest/internal/readquery"
 )
@@ -49,5 +52,32 @@ func TestColumnNullFiltersStillParse(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestEmbedPresenceScalesLinearly(t *testing.T) {
+	// Issue #294: E distinct embeds x F is.null filters must run in O(E+F), not O(E*F).
+	const n = 8000
+	var sel strings.Builder
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sel.WriteByte(',')
+		}
+		fmt.Fprintf(&sel, "e%d(id)", i)
+	}
+	nulls := make([]string, n)
+	for i := range nulls {
+		nulls[i] = "is.null"
+	}
+	values := url.Values{
+		"select": {sel.String()},
+		"b":      nulls,
+	}
+	start := time.Now()
+	if _, err := readquery.Parse(values, readquery.CountNone); err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("Parse E=F=%d embed-presence took %v, want <= 250ms (O(E*F) scan)", n, elapsed)
 	}
 }
