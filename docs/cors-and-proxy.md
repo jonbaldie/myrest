@@ -43,7 +43,7 @@ Every behaviour in this area is **full match**. This area adds no row to the **g
 
 myrest does not trust forwarded headers to select its own listener transport.
 For a public reverse proxy, terminate TLS at the proxy and set
-`MYREST_ALLOW_INSECURE_HTTP=true` on a JWT-enabled myrest process. Restrict the
+`MYREST_ALLOW_INSECURE_HTTP=true` on the myrest process. Restrict the
 backend listener and the proxy network path. The operator must set the public
 base URL through `openapi-server-proxy-uri` if myrest cannot derive it from
 the backend listener.

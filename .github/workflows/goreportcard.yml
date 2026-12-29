@@ -23,8 +23,8 @@ jobs:
 
       - name: Install tools
         run: |
-          go install github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0
-          go install github.com/gordonklaus/ineffassign@v0.2.0
+          go install github.com/fzipp/gocyclo/cmd/gocyclo@62aa1f84d9ea7d68ecc499a74e98f188f63b650e # v0.6.0
+          go install github.com/gordonklaus/ineffassign@44548fda05c113cf0ecbac2921a332c7a13fda51 # v0.2.0
 
       - name: Score (must be > 90% for A+)
         run: |

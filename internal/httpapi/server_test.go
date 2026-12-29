@@ -614,14 +614,45 @@ func TestListenRefusesPlainJWTOnANonLoopbackAddress(t *testing.T) {
 	}
 }
 
-func TestListenAllowsAnExplicitInsecureTransportForAProxy(t *testing.T) {
+func TestListenRefusesAnonymousOnlyPlaintextOnANonLoopbackAddress(t *testing.T) {
 	t.Parallel()
 
-	cfg := settings()
-	cfg.JWT.Secret = "reallyreallyreallyreallyverysafe"
+	_, err := httpapi.Listen(httpapi.Options{
+		Addr:     "0.0.0.0:0",
+		Settings: settings(),
+	})
+	if err == nil {
+		t.Fatal("Listen allowed anonymous-only service on plaintext HTTP")
+	}
+	for _, want := range []string{"TLS", "MYREST_ALLOW_INSECURE_HTTP"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not name %q", err, want)
+		}
+	}
+}
+
+func TestListenAllowsAnonymousOnlyPlaintextOnLoopback(t *testing.T) {
+	t.Parallel()
+
+	service, err := httpapi.Listen(httpapi.Options{
+		Addr:     "127.0.0.1:0",
+		Settings: settings(),
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	if !strings.HasPrefix(service.URL(), "http://") {
+		t.Fatalf("URL = %q, want HTTP URL", service.URL())
+	}
+}
+
+func TestListenAllowsAnonymousOnlyExplicitInsecureTransportForAProxy(t *testing.T) {
+	t.Parallel()
+
 	service, err := httpapi.Listen(httpapi.Options{
 		Addr:              "0.0.0.0:0",
-		Settings:          cfg,
+		Settings:          settings(),
 		AllowInsecureHTTP: true,
 	})
 	if err != nil {

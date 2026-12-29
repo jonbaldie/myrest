@@ -60,6 +60,15 @@ func requireRemoteTLS(host string, query url.Values) error {
 	if isLoopbackHost(host) {
 		return nil
 	}
+	fallbackValues := query["allowFallbackToPlaintext"]
+	if len(fallbackValues) > 1 {
+		return errors.New("db-uri: a non-loopback host cannot repeat allowFallbackToPlaintext")
+	}
+	for _, value := range fallbackValues {
+		if value == "1" || strings.EqualFold(value, "true") {
+			return errors.New("db-uri: a non-loopback host cannot enable allowFallbackToPlaintext")
+		}
+	}
 	tlsValues := query["tls"]
 	switch {
 	case len(tlsValues) == 0:

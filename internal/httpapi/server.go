@@ -39,9 +39,8 @@ type Options struct {
 	// TLSCertificate enables native TLS for an embedded caller that already
 	// loaded a certificate.
 	TLSCertificate *tls.Certificate
-	// AllowInsecureHTTP opts a non-loopback JWT listener out of the safe
-	// transport policy, for a TLS-terminating proxy or a trusted private
-	// network.
+	// AllowInsecureHTTP opts a non-loopback listener out of the safe transport
+	// policy, for a TLS-terminating proxy or a trusted private network.
 	AllowInsecureHTTP bool
 }
 
@@ -132,9 +131,8 @@ func bindListener(options Options) (net.Listener, *tls.Config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if options.Settings.JWT.Secret != "" && !loopback &&
-		tlsConfig == nil && !options.AllowInsecureHTTP {
-		return nil, nil, errors.New("JWT authentication on a non-loopback address requires TLS or MYREST_ALLOW_INSECURE_HTTP=true")
+	if !loopback && tlsConfig == nil && !options.AllowInsecureHTTP {
+		return nil, nil, errors.New("a non-loopback address requires TLS or MYREST_ALLOW_INSECURE_HTTP=true")
 	}
 	listener, err := net.Listen("tcp", options.Addr)
 	if err != nil {

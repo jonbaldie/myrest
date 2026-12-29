@@ -92,6 +92,50 @@ func TestDataSourceNameSecuresRemoteTransport(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsRemoteTLSFallback(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		query string
+	}{
+		{name: "true", query: "tls=true&allowFallbackToPlaintext=true"},
+		{name: "uppercase", query: "tls=true&allowFallbackToPlaintext=TRUE"},
+		{name: "numeric", query: "tls=true&allowFallbackToPlaintext=1"},
+		{name: "mixed case", query: "tls=true&allowFallbackToPlaintext=TrUe"},
+		{
+			name:  "truthy duplicate first",
+			query: "tls=true&allowFallbackToPlaintext=true&allowFallbackToPlaintext=false",
+		},
+		{
+			name:  "truthy duplicate last",
+			query: "tls=true&allowFallbackToPlaintext=false&allowFallbackToPlaintext=true",
+		},
+		{name: "implicit TLS", query: "allowFallbackToPlaintext=true"},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			t.Parallel()
+
+			uri := "mysql://authenticator:database-password@192.0.2.1/?" +
+				"timeout=1ms&" + one.query
+			pool, err := Open(uri)
+			if pool != nil {
+				_ = pool.Close()
+			}
+			if err == nil {
+				t.Fatalf("Open accepted %q", one.query)
+			}
+			if !strings.Contains(err.Error(), "allowFallbackToPlaintext") {
+				t.Fatalf("error %q does not name allowFallbackToPlaintext", err)
+			}
+			if strings.Contains(err.Error(), "database-password") {
+				t.Fatalf("error discloses the database password: %v", err)
+			}
+		})
+	}
+}
+
 func TestDataSourceNameKeepsLoopbackTransportPermissive(t *testing.T) {
 	t.Parallel()
 

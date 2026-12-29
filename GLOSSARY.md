@@ -60,6 +60,10 @@ _Avoid_: superuser, admin connection, service account (when you mean this login)
 The **database role** myrest selects when the request has no usable JWT and anonymous access is configured.
 _Avoid_: guest, public role, unauthenticated user (when you mean this DB role)
 
+**JWT audience enforcement**:
+The strict check that runs when `jwt-aud` is configured. It rejects a missing, null, or empty `aud` claim and a claim that does not contain the exact configured audience.
+_Avoid_: optional audience check (when you mean the configured behavior), PostgREST audience parity
+
 **Role switch**:
 The per-request step that activates the chosen **database role** on the **authenticator** connection so MySQL grants apply.
 _Avoid_: impersonation (Postgres-style identity change; myrest does not claim that), SET ROLE (implementation phrase in prose)
