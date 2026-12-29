@@ -38,3 +38,15 @@ Every behaviour in this area is **full match**. This area adds no row to the **g
 | Request with no Origin | full match | cors-004 |
 | Forwarded headers do not select reported URLs | full match | cors-005 |
 | Absolute base URL selection | full match | cors-006 |
+
+## TLS termination
+
+myrest does not trust forwarded headers to select its own listener transport.
+For a public reverse proxy, terminate TLS at the proxy and set
+`MYREST_ALLOW_INSECURE_HTTP=true` on the myrest process. Restrict the
+backend listener and the proxy network path. The operator must set the public
+base URL through `openapi-server-proxy-uri` if myrest cannot derive it from
+the backend listener.
+
+When a proxy does not terminate TLS, set `MYREST_TLS_CERT_FILE` and
+`MYREST_TLS_KEY_FILE` to serve HTTPS directly.

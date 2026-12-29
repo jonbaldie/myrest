@@ -24,6 +24,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("myrest: %v", err)
 	}
+	listen, err := config.ResolveListen(env)
+	if err != nil {
+		log.Fatalf("myrest: %v", err)
+	}
 
 	pool, err := mysqldb.Open(settings.DB.URI)
 	if err != nil {
@@ -40,12 +44,15 @@ func main() {
 	cache := schemacache.Build(catalog)
 
 	service, err := httpapi.Listen(httpapi.Options{
-		Addr:     config.ListenAddress(env),
-		Settings: settings,
-		Cache:    cache,
-		Reader:   pool,
-		Writer:   writeexec.New(pool, settings.DB.TxEnd),
-		Executor: rpcexec.New(pool, settings.DB.TxEnd),
+		Addr:              listen.Address,
+		Settings:          settings,
+		Cache:             cache,
+		Reader:            pool,
+		Writer:            writeexec.New(pool, settings.DB.TxEnd),
+		Executor:          rpcexec.New(pool, settings.DB.TxEnd),
+		TLSCertFile:       listen.TLSCertFile,
+		TLSKeyFile:        listen.TLSKeyFile,
+		AllowInsecureHTTP: listen.AllowInsecureHTTP,
 	})
 	if err != nil {
 		log.Fatalf("myrest: listen: %v", err)

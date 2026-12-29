@@ -61,7 +61,7 @@ func parseValue(raw string, allowBare bool) (string, error) {
 	}
 	value, err := strconv.Unquote(raw)
 	if err != nil {
-		return "", fmt.Errorf("%s is not a quoted value", raw)
+		return "", errors.New("the value is not a valid quoted string")
 	}
 	return value, nil
 }

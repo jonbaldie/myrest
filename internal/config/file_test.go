@@ -46,6 +46,45 @@ func TestLoadRefusesAValueWithAnUnclosedQuote(t *testing.T) {
 	}
 }
 
+func TestLoadErrorsDoNotRevealRawConfigValues(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name   string
+		text   string
+		env    config.Environment
+		secret string
+	}{
+		{
+			name:   "database password",
+			text:   `db-uri = "mysql://authenticator:database-password@127.0.0.1/%zz`,
+			secret: "database-password",
+		},
+		{
+			name:   "JWT secret",
+			text:   `jwt-secret = "jwt-signing-material`,
+			secret: "jwt-signing-material",
+		},
+		{
+			name:   "environment value",
+			env:    config.Environment{"MYREST_OPENAPI_MODE": "jwt-signing-material"},
+			secret: "jwt-signing-material",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := config.Load(testCase.text, testCase.env)
+			if err == nil {
+				t.Fatal("Load accepted invalid config")
+			}
+			if strings.Contains(err.Error(), testCase.secret) {
+				t.Fatalf("error discloses the operator value: %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadRefusesUnquotedFileText(t *testing.T) {
 	t.Parallel()
 

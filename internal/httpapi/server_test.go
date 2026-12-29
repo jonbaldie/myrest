@@ -3,14 +3,22 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jonbaldie/myrest/internal/apitest"
@@ -585,6 +593,140 @@ func TestListenChecksJWTBeforeBinding(t *testing.T) {
 	if strings.Contains(err.Error(), cfg.JWT.Secret) {
 		t.Fatalf("secret in error: %v", err)
 	}
+}
+
+func TestListenRefusesPlainJWTOnANonLoopbackAddress(t *testing.T) {
+	t.Parallel()
+
+	cfg := settings()
+	cfg.JWT.Secret = "reallyreallyreallyreallyverysafe"
+	_, err := httpapi.Listen(httpapi.Options{
+		Addr:     "0.0.0.0:0",
+		Settings: cfg,
+	})
+	if err == nil {
+		t.Fatal("Listen allowed a JWT on plaintext HTTP")
+	}
+	for _, want := range []string{"TLS", "MYREST_ALLOW_INSECURE_HTTP"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not name %q", err, want)
+		}
+	}
+}
+
+func TestListenRefusesAnonymousOnlyPlaintextOnANonLoopbackAddress(t *testing.T) {
+	t.Parallel()
+
+	_, err := httpapi.Listen(httpapi.Options{
+		Addr:     "0.0.0.0:0",
+		Settings: settings(),
+	})
+	if err == nil {
+		t.Fatal("Listen allowed anonymous-only service on plaintext HTTP")
+	}
+	for _, want := range []string{"TLS", "MYREST_ALLOW_INSECURE_HTTP"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not name %q", err, want)
+		}
+	}
+}
+
+func TestListenAllowsAnonymousOnlyPlaintextOnLoopback(t *testing.T) {
+	t.Parallel()
+
+	service, err := httpapi.Listen(httpapi.Options{
+		Addr:     "127.0.0.1:0",
+		Settings: settings(),
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	if !strings.HasPrefix(service.URL(), "http://") {
+		t.Fatalf("URL = %q, want HTTP URL", service.URL())
+	}
+}
+
+func TestListenAllowsAnonymousOnlyExplicitInsecureTransportForAProxy(t *testing.T) {
+	t.Parallel()
+
+	service, err := httpapi.Listen(httpapi.Options{
+		Addr:              "0.0.0.0:0",
+		Settings:          settings(),
+		AllowInsecureHTTP: true,
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	if !strings.HasPrefix(service.URL(), "http://") {
+		t.Fatalf("URL = %q, want HTTP URL", service.URL())
+	}
+}
+
+func TestListenSupportsNativeTLS(t *testing.T) {
+	t.Parallel()
+
+	certificate, roots := testCertificate(t)
+	cfg := settings()
+	cfg.JWT.Secret = "reallyreallyreallyreallyverysafe"
+	service, err := httpapi.Listen(httpapi.Options{
+		Addr:           "0.0.0.0:0",
+		Settings:       cfg,
+		TLSCertificate: &certificate,
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	go func() { _ = service.Serve() }()
+	t.Cleanup(func() { _ = service.Close() })
+
+	listenAddress := strings.TrimPrefix(service.URL(), "https://")
+	_, port, err := net.SplitHostPort(listenAddress)
+	if err != nil {
+		t.Fatalf("split listener address: %v", err)
+	}
+	connection, err := tls.Dial("tcp", net.JoinHostPort("127.0.0.1", port), &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    roots,
+	})
+	if err != nil {
+		t.Fatalf("TLS dial: %v", err)
+	}
+	_ = connection.Close()
+}
+
+func testCertificate(t *testing.T) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "myrest test"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create certificate: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}, roots
 }
 
 func TestCloseStopsTheService(t *testing.T) {

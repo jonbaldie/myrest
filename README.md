@@ -28,7 +28,7 @@ replacement for PostgREST.
 
 ## Requirements
 
-- Go 1.26.5 or later
+- Go 1.26.12 or later
 - MySQL 8.0 or later
 - Docker for the [development image](#development) or for tests without a local MySQL server
 
@@ -49,6 +49,12 @@ make build
 ```
 
 The source build writes the binary to `bin/myrest`.
+
+The runtime container listens on `0.0.0.0:3000`. Every container must receive
+the native TLS certificate and key variables, or
+`MYREST_ALLOW_INSECURE_HTTP=true` when a TLS-terminating proxy connects to it
+over a trusted private network. This rule also covers anonymous-only service.
+Do not publish its plaintext port directly.
 
 ## Quick start
 
@@ -122,6 +128,16 @@ Common optional settings include:
 | `openapi-server-proxy-uri` | none | Set the public base URL in OpenAPI |
 
 `MYREST_LISTEN` sets the listen address. Its default is `127.0.0.1:3000`.
+Loopback HTTP is allowed. Every non-loopback listener needs native TLS through
+`MYREST_TLS_CERT_FILE` and `MYREST_TLS_KEY_FILE`, or the explicit
+`MYREST_ALLOW_INSECURE_HTTP=true` opt-in for a TLS-terminating proxy on a
+trusted private network.
+
+For a non-loopback MySQL host, `db-uri` enables certificate-verified
+`tls=true` transport by default. Insecure or downgrade values such as
+`tls=false`, `tls=preferred`, and `tls=skip-verify` are refused. Loopback
+database connections keep the existing plaintext behavior.
+
 Configuration changes need a process restart.
 
 See the [configuration documentation](docs/config.md),

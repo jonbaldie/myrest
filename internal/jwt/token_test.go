@@ -268,6 +268,24 @@ func TestAudienceSliceWithNonStringIsClaimsFailure(t *testing.T) {
 	}
 }
 
+func TestAudienceSliceWithMatchAndNonStringIsClaimsFailure(t *testing.T) {
+	t.Parallel()
+
+	verifier, err := jwt.New(jwt.Options{Secret: secret, Aud: "myrest-clients"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	token := sign(t, gojwt.MapClaims{
+		"role": "myrest_user",
+		"aud":  []any{"myrest-clients", 42},
+	}, []byte(secret))
+
+	_, err = verifier.Role(token)
+	if !errors.Is(err, jwt.ErrClaimsFailed) {
+		t.Fatalf("error = %v, want ErrClaimsFailed", err)
+	}
+}
+
 func TestAudienceStringMatches(t *testing.T) {
 	t.Parallel()
 
@@ -289,7 +307,7 @@ func TestAudienceStringMatches(t *testing.T) {
 	}
 }
 
-func TestAudienceMissingIsAllowed(t *testing.T) {
+func TestAudienceMissingIsClaimsFailure(t *testing.T) {
 	t.Parallel()
 
 	verifier, err := jwt.New(jwt.Options{Secret: secret, Aud: "myrest-clients"})
@@ -300,12 +318,45 @@ func TestAudienceMissingIsAllowed(t *testing.T) {
 		"role": "myrest_user",
 	}, []byte(secret))
 
-	role, err := verifier.Role(token)
-	if err != nil {
-		t.Fatalf("Role: %v", err)
+	_, err = verifier.Role(token)
+	if !errors.Is(err, jwt.ErrClaimsFailed) {
+		t.Fatalf("error = %v, want ErrClaimsFailed", err)
 	}
-	if role != "myrest_user" {
-		t.Fatalf("role = %q, want myrest_user", role)
+}
+
+func TestAudienceNullIsClaimsFailure(t *testing.T) {
+	t.Parallel()
+
+	verifier, err := jwt.New(jwt.Options{Secret: secret, Aud: "myrest-clients"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	token := sign(t, gojwt.MapClaims{
+		"role": "myrest_user",
+		"aud":  nil,
+	}, []byte(secret))
+
+	_, err = verifier.Role(token)
+	if !errors.Is(err, jwt.ErrClaimsFailed) {
+		t.Fatalf("error = %v, want ErrClaimsFailed", err)
+	}
+}
+
+func TestAudienceEmptyStringIsClaimsFailure(t *testing.T) {
+	t.Parallel()
+
+	verifier, err := jwt.New(jwt.Options{Secret: secret, Aud: "myrest-clients"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	token := sign(t, gojwt.MapClaims{
+		"role": "myrest_user",
+		"aud":  "",
+	}, []byte(secret))
+
+	_, err = verifier.Role(token)
+	if !errors.Is(err, jwt.ErrClaimsFailed) {
+		t.Fatalf("error = %v, want ErrClaimsFailed", err)
 	}
 }
 
@@ -341,17 +392,21 @@ func TestAudienceIgnoredWhenUnconfigured(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	token := sign(t, gojwt.MapClaims{
-		"role": "myrest_user",
-		"aud":  "any-aud",
-	}, []byte(secret))
-
-	role, err := verifier.Role(token)
-	if err != nil {
-		t.Fatalf("Role: %v", err)
-	}
-	if role != "myrest_user" {
-		t.Fatalf("role = %q, want myrest_user", role)
+	for _, claims := range []gojwt.MapClaims{
+		{"role": "myrest_user"},
+		{"role": "myrest_user", "aud": nil},
+		{"role": "myrest_user", "aud": ""},
+		{"role": "myrest_user", "aud": []any{}},
+		{"role": "myrest_user", "aud": "any-aud"},
+	} {
+		token := sign(t, claims, []byte(secret))
+		role, err := verifier.Role(token)
+		if err != nil {
+			t.Fatalf("Role(%v): %v", claims, err)
+		}
+		if role != "myrest_user" {
+			t.Fatalf("role = %q, want myrest_user", role)
+		}
 	}
 }
 
