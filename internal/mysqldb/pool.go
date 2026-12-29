@@ -34,7 +34,7 @@ func Open(uri string) (*Pool, error) {
 	}
 	connections, err := sql.Open("mysql", name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("db-uri: invalid database connection settings")
 	}
 	if err := connections.Ping(); err != nil {
 		_ = connections.Close()

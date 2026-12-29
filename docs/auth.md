@@ -10,12 +10,18 @@ verifies:
 
 - the signature against `jwt-secret` (with `jwt-secret-is-base64` when set)
 - the time claims `exp`, `nbf`, and `iat`, with a 30-second clock skew
-- the audience claim against `jwt-aud` when that knob is set
+- the audience claim against `jwt-aud` when that knob is set. The token must
+  contain a non-null, non-empty `aud` string or array and must contain the
+  exact configured audience. A missing or wrong audience fails validation.
 
 The claim named by `jwt-role-claim-key` (default `.role`) names the **database
 role**. myrest activates that role on a pooled **authenticator** connection for
 the request. `jwt-cache-max-entries` bounds the token cache; `0` turns the cache
 off.
+
+When `jwt-aud` is not set, myrest does not apply audience validation. This
+preserves the existing permissive behavior for tokens with missing, null, empty,
+or unrelated audience claims.
 
 When there is no usable JWT and `db-anon-role` is set, the request runs as the
 **anonymous database role**. When there is no usable JWT and no anonymous role,

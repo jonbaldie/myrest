@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -163,7 +164,7 @@ func parseList(raw string) ([]string, error) {
 func parseBoolean(raw string) (bool, error) {
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
-		return false, fmt.Errorf("%s is not true or false", raw)
+		return false, errors.New("the value is not true or false")
 	}
 	return value, nil
 }
@@ -172,7 +173,7 @@ func parseBoolean(raw string) (bool, error) {
 func parseCount(raw string) (int, error) {
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < 0 {
-		return 0, fmt.Errorf("%s is not a count of zero or more", raw)
+		return 0, errors.New("the value is not a count of zero or more")
 	}
 	return value, nil
 }
@@ -212,5 +213,5 @@ func parseChoice[T ~string](raw string, kind string, allowed []T) (T, error) {
 			return value, nil
 		}
 	}
-	return "", fmt.Errorf("%s is not a %s value", raw, kind)
+	return "", fmt.Errorf("the value is not a %s value", kind)
 }

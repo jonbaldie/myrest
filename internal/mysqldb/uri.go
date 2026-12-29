@@ -19,7 +19,7 @@ const defaultPort = "3306"
 func dataSourceName(uri string) (string, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
-		return "", fmt.Errorf("db-uri: %w", err)
+		return "", errors.New("db-uri: invalid URI syntax")
 	}
 	if parsed.Scheme != "mysql" {
 		return "", errors.New("db-uri: the scheme must be mysql")
@@ -35,9 +35,15 @@ func dataSourceName(uri string) (string, error) {
 
 	// The driver gives a DATE or a DATETIME as a time value, which JSON can
 	// hold. An operator who wrote the parameter keeps their own value.
-	query := parsed.Query()
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return "", errors.New("db-uri: invalid query syntax")
+	}
 	if !query.Has("parseTime") {
 		query.Set("parseTime", "true")
+	}
+	if err := requireRemoteTLS(parsed.Hostname(), query); err != nil {
+		return "", err
 	}
 
 	return fmt.Sprintf(
@@ -48,6 +54,30 @@ func dataSourceName(uri string) (string, error) {
 		strings.TrimPrefix(parsed.Path, "/"),
 		query.Encode(),
 	), nil
+}
+
+func requireRemoteTLS(host string, query url.Values) error {
+	if isLoopbackHost(host) {
+		return nil
+	}
+	tlsValues := query["tls"]
+	switch {
+	case len(tlsValues) == 0:
+		query.Set("tls", "true")
+	case len(tlsValues) != 1 || !strings.EqualFold(tlsValues[0], "true"):
+		return errors.New("db-uri: a non-loopback host requires certificate-verified TLS (tls=true)")
+	default:
+		query.Set("tls", "true")
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // hostWithPort adds the MySQL port to a host that carries none.

@@ -211,8 +211,7 @@ func checkTimeClaim(claims map[string]any, name string, invalid func(int64) bool
 func checkAudience(claims map[string]any, want string) error {
 	raw, held := claims["aud"]
 	if !held || raw == nil {
-		// The parity target treats a missing aud as allowed for every audience.
-		return nil
+		return ClaimsFailure{Message: "JWT not in audience"}
 	}
 	matched, typed := audienceMatches(raw, want)
 	if !typed {
@@ -236,16 +235,17 @@ func audienceMatches(raw any, want string) (matched, typed bool) {
 		}
 		return false, true
 	case []any:
+		matched := false
 		for _, one := range value {
 			text, ok := one.(string)
 			if !ok {
 				return false, false
 			}
 			if text == want {
-				return true, true
+				matched = true
 			}
 		}
-		return false, true
+		return matched, true
 	default:
 		return false, false
 	}

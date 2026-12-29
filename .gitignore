@@ -4,3 +4,11 @@ mutago-report.html
 coverage.out
 report.json
 /.worktrees
+.env
+.env.*
+!.env.example
+/myrest.conf
+*.key
+*.pem
+*.p12
+*.pfx
